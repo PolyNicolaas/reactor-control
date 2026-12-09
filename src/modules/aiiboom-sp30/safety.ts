@@ -8,7 +8,11 @@ import { noStirring } from '../shared/innofluid/pumpSafety';
 // initialization, dosing faster or more than meant, and dosing into an unstirred flask.
 
 /** Defaults of the settings the module itself uses (on the Ports and syringe rule). */
-export const DEFAULTS = { syringeMl: 5, ports: 6, flaskPort: 1, wastePort: 6 } as const;
+/** syringeMl 0 = not set: the pump cannot report its syringe (glass, fitted by hand), so the user must enter it. */
+export const DEFAULTS = { syringeMl: 0, ports: 6, flaskPort: 1, reagentPort: 2, wastePort: 6 } as const;
+
+/** Every rule stops all motion: the drive, and a dose or purge the pump is running. */
+const ALL: string[] = ['drive', 'dose', 'purge'];
 
 /**
  * Holds the plumbing every other part of the module relies on, and refuses a plumbing that would let an
@@ -17,22 +21,25 @@ export const DEFAULTS = { syringeMl: 5, ports: 6, flaskPort: 1, wastePort: 6 } a
 export const setup: SafetyRule = {
   key: 'setup',
   label: 'Ports and syringe',
-  why: 'Initializing (switching Drive on) pushes the plunger to the top and empties the syringe through the waste port. If the waste port were the flask port, everything in the syringe would go into the reaction. Volumes and rates on the card are also worked out from the syringe size set here, so it must match the syringe fitted.',
-  switches: ['drive'],
+  why: 'Initializing (switching Drive on) and a purge empty the syringe through the waste port; a dose draws from the reagent port. If the waste or reagent port were the flask port, a purge would push reagent into the reaction or a dose would draw the reaction back. Volumes and rates on the card are worked out from the syringe size set here, so it must match the syringe fitted.',
+  switches: ALL,
   required: true,
   settings: [
-    { key: 'syringeMl', label: 'Syringe size', unit: 'mL', default: DEFAULTS.syringeMl, min: 0.05, max: 12.5, step: 0.05, hint: 'The glass syringe fitted (50 µL–5 mL; 12.5 mL on some models). Sets every volume and rate on the card.' },
+    { key: 'syringeMl', label: 'Syringe size', unit: 'mL', default: DEFAULTS.syringeMl, min: 0, max: 12.5, step: 0.05, hint: 'The glass syringe fitted, as printed on its barrel (0.05, 0.1, 0.25, 0.5, 1, 2.5 or 5 mL). 0 = not set: nothing moves until it is. Sets every volume and rate on the card.' },
     { key: 'ports', label: 'Valve ports', unit: '', default: DEFAULTS.ports, min: 2, max: 12, step: 1, hint: 'SP30-S6: 6.' },
-    { key: 'flaskPort', label: 'Port to the flask', unit: '', default: DEFAULTS.flaskPort, min: 1, max: 12, step: 1, hint: 'Volume pushed out while the valve is on this port counts as Added to flask.' },
-    { key: 'wastePort', label: 'Waste port', unit: '', default: DEFAULTS.wastePort, min: 1, max: 12, step: 1, hint: 'Initializing empties the syringe through this port. Plumb it to a waste bottle.' },
+    { key: 'flaskPort', label: 'Port to the flask', unit: '', default: DEFAULTS.flaskPort, min: 1, max: 12, step: 1, hint: 'Doses push here. Volume pushed out while the valve is on this port counts as Added to flask.' },
+    { key: 'reagentPort', label: 'Reagent port', unit: '', default: DEFAULTS.reagentPort, min: 1, max: 12, step: 1, hint: 'Doses and purges draw from this port (the reagent bottle).' },
+    { key: 'wastePort', label: 'Waste port', unit: '', default: DEFAULTS.wastePort, min: 1, max: 12, step: 1, hint: 'Initializing and purging empty the syringe through this port. Plumb it to a waste bottle.' },
   ],
   evaluate({ set }) {
-    const { syringeMl, ports, flaskPort, wastePort } = set;
-    if (flaskPort === wastePort) return { state: 'trip', text: `Waste port and flask port are both ${flaskPort}: initializing would empty the syringe into the flask` };
-    for (const [name, p] of [['Flask', flaskPort], ['Waste', wastePort]] as const) {
+    const { syringeMl, ports, flaskPort, reagentPort, wastePort } = set;
+    if (!(syringeMl > 0)) return { state: 'near', text: 'Syringe size not set: enter the syringe you fitted (printed on the barrel). Nothing moves until it is set.' };
+    if (flaskPort === wastePort) return { state: 'trip', text: `Waste port and flask port are both ${flaskPort}: initializing or purging would empty the syringe into the flask` };
+    if (flaskPort === reagentPort) return { state: 'trip', text: `Reagent port and flask port are both ${flaskPort}: a dose would draw from the flask` };
+    for (const [name, p] of [['Flask', flaskPort], ['Reagent', reagentPort], ['Waste', wastePort]] as const) {
       if (p > ports) return { state: 'trip', text: `${name} port ${p} does not exist on a ${ports}-port valve` };
     }
-    return { state: 'ok', text: `${syringeMl} mL syringe · flask port ${flaskPort} · waste port ${wastePort} · ${ports} ports` };
+    return { state: 'ok', text: `${syringeMl} mL syringe · flask ${flaskPort} · reagent ${reagentPort} · waste ${wastePort} · ${ports} ports` };
   },
 };
 
@@ -44,8 +51,8 @@ const SERIOUS = [1, 9, 10, 12];
 export const pumpError: SafetyRule = {
   key: 'pumpError',
   label: 'Pump error',
-  why: 'A plunger overload means the line is blocked or the back pressure is too high (p. 28: narrow or long tubing at a high rate); pushing on could burst a fitting and spray reagent. A valve overload means the valve is jammed. The pump stops by itself; this rule also stops the drive, logs it and asks you to check the line before you initialize again.',
-  switches: ['drive'],
+  why: 'A plunger overload means the line is blocked or the back pressure is too high (p. 28: narrow or long tubing at a high rate); pushing on could burst a fitting and spray reagent. A valve overload means the valve is jammed. The pump stops by itself; this rule also stops the drive and any dose or purge, logs it and asks you to check the line before you initialize again.',
+  switches: ALL,
   required: true,
   evaluate({ s, mem }) {
     const e = s.values.error;
@@ -68,7 +75,7 @@ export const statusReading: SafetyRule = {
   key: 'statusReading',
   label: 'Status reading',
   why: 'The other rules and Added to flask rely on the pump\'s status (moving, error) and plunger position. If the status stays missing while the drive is on, a move or an overload would go unseen, so the pump is told to stop. If it is not answering at all, the stop is repeated every 5 s and goes through as soon as it answers.',
-  switches: ['drive'],
+  switches: ALL,
   required: true,
   whileSilent: true,
   settings: [{ key: 'statusLostS', label: 'Stop after no status for', unit: 's', default: 5, min: 2, max: 60, step: 1 }],
@@ -76,7 +83,7 @@ export const statusReading: SafetyRule = {
     if (s.values.status !== undefined) mem.lastSeen = now;
     const last = (mem.lastSeen as number | undefined) ?? now;
     mem.lastSeen = last;
-    if (!s.switches.drive) return { state: 'idle', text: s.values.status === undefined ? 'Drive off · no status yet' : 'Drive off' };
+    if (!s.switches.drive && !s.switches.dose && !s.switches.purge) return { state: 'idle', text: s.values.status === undefined ? 'Drive off · no status yet' : 'Drive off' };
     if (s.values.status !== undefined) return { state: 'ok', text: s.values.busy === 1 ? 'Pump reports moving' : 'Pump reports idle' };
     const gone = Math.round((now - last) / 1000);
     if (now - last >= set.statusLostS * 1000) return { state: 'trip', text: `No status for ${gone} s with the drive on` };
@@ -89,17 +96,20 @@ export const rateLimit: SafetyRule = {
   key: 'rate',
   label: 'Max rate into flask',
   why: 'Adding reagent faster than planned can make an exothermic reaction run away, and a fast push through narrow tubing builds pressure (p. 28). This stops the pump while it pushes into the flask faster than the limit, whether the speed came from the card or from the bench terminal.',
-  switches: ['drive'],
+  switches: ALL,
   defaultOn: true,
-  settings: [{ key: 'rateMax', label: 'Max rate into flask', unit: 'mL/min', default: 5, min: 0.01, max: 600, step: 0.01, hint: 'Set per reaction. Moves to and from other ports (reservoir, waste) are not limited.' }],
+  settings: [{ key: 'rateMax', label: 'Max rate into flask', unit: 'mL/min', default: 5, min: 0.01, max: 1500, step: 0.01, hint: 'A choice for the reaction, not a pump setting: set it per reaction. The pump itself runs at 0.1 × to 120 × the syringe size per minute (0.05–60 mL/min for a 0.5 mL syringe). Moves to and from other ports (reagent, waste) are not limited.' }],
   evaluate({ s, set }) {
     const max = set.rateMax;
-    const setRate = s.setpoints.rate;
+    // The pump's own speed now (read back with ?2): while it pushes into the flask, that is the dose speed.
+    const setRate = s.values.pumpRate;
     const flow = s.values.flow ?? 0;
     const shown = setRate === undefined ? '?' : setRate.toFixed(3);
     if (s.values.running !== 1) {
-      if (setRate !== undefined && setRate > max) return { state: 'near', text: `Pump speed ${shown} mL/min is above ${max} mL/min · a push into the flask would stop` };
-      return { state: 'idle', text: `Not dosing into the flask · limit ${max} mL/min` };
+      const doseRate = s.setpoints.doseRate;
+      const range = rangeText(set.syringeMl);
+      if (doseRate !== undefined && doseRate > max) return { state: 'near', text: `Dose rate ${doseRate} mL/min is above the ${max} mL/min limit · a dose would stop at once${range}` };
+      return { state: 'idle', text: `Not dosing into the flask · limit ${max} mL/min${range}` };
     }
     // Measured flow gets 25 % for the position sampled mid-poll; the pump's own speed is exact.
     if ((setRate !== undefined && setRate > max * 1.001) || flow > max * 1.25) {
@@ -114,9 +124,9 @@ export const volumeLimit: SafetyRule = {
   key: 'volume',
   label: 'Volume limit',
   why: 'Many refills of the syringe can add more than the reaction or the flask can take. This stops the pump when Added to flask (everything pushed out of the flask port, counted from the plunger position) reaches the limit.',
-  switches: ['drive'],
+  switches: ALL,
   defaultOn: false,
-  settings: [{ key: 'volumeMax', label: 'Max added to flask', unit: 'mL', default: 5, min: 0.01, max: 5000, step: 0.01, hint: 'Pump stops at this total.' }],
+  settings: [{ key: 'volumeMax', label: 'Max added to flask', unit: 'mL', default: 5, min: 0.01, max: 5000, step: 0.01, hint: 'A choice for the reaction (what the flask and chemistry can take), not a pump setting. Pump stops at this total.' }],
   onReset: { note: 'Added to flask set back to 0', apply: (s) => { s.values.dispensed = 0; } },
   evaluate({ s, set }) {
     const v = s.values.dispensed ?? 0;
@@ -127,10 +137,19 @@ export const volumeLimit: SafetyRule = {
 };
 
 /** The Innofluid pumps' rule, stopping this pump's drive. It reads `running` (dosing into the flask). */
-export const dosingNeedsStirring: SafetyRule = { ...noStirring, switches: ['drive'] };
+export const dosingNeedsStirring: SafetyRule = { ...noStirring, switches: ALL };
+
+/** The pump's speed range for a syringe (V 5–6000 increments/s over 3000 per stroke, p. 28), for rule texts. */
+function rangeText(ml: number): string {
+  if (!(ml > 0)) return '';
+  const lo = (5 * ml * 60) / 3000;
+  const hi = (6000 * ml * 60) / 3000;
+  const f = (v: number) => String(Number(v.toPrecision(3)));
+  return ` · a ${f(ml)} mL syringe runs ${f(lo)}–${f(hi)} mL/min`;
+}
 
 export const sp30Safety: ModuleSafety = {
   historyS: 0,
   rules: [setup, pumpError, statusReading, rateLimit, volumeLimit, dosingNeedsStirring],
-  summary: (s, set) => `${set.syringeMl} mL syringe · flask port ${set.flaskPort} · waste port ${set.wastePort}`,
+  summary: (s, set) => `${set.syringeMl > 0 ? `${set.syringeMl} mL syringe` : 'syringe size not set'} · flask ${set.flaskPort} · reagent ${set.reagentPort} · waste ${set.wastePort}`,
 };

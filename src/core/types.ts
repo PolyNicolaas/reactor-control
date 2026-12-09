@@ -53,6 +53,11 @@ export interface SetpointSpec {
   unit: string;
   cmd: string;          // write command; value is appended after a space
   readCmd?: string;     // read-back command, e.g. "IN_SP_4"
+  /**
+   * Kept by the app, never sent on its own: a value a switch or another setpoint's command uses (the syringe
+   * pump's dose, dose rate and fill rate, sent together when Dose is switched on). Shown as set at once.
+   */
+  local?: boolean;
   min: number;
   max: number;
   step: number;
@@ -75,6 +80,11 @@ export interface SetpointSpec {
 }
 
 export interface SwitchSpec {
+  /**
+   * The unit ends this switch by itself when its job is done (the syringe pump's Dose). Turning off then is
+   * logged as this text, not as a stop on the unit.
+   */
+  doneText?: string;
   key: string;          // e.g. "motor", "heater"
   label: string;
   on: string;           // e.g. "START_4"
@@ -285,7 +295,12 @@ export interface DeviceDriver {
   /** Turn a setpoint's read-back reply (parsed) into the card's unit; default: as read. */
   readSetpoint?(sp: SetpointSpec, raw: number, set: Record<string, number>): number;
   /** Build a switch's command when it depends on settings (default: the spec's on/off strings). */
-  switchCommand?(sw: SwitchSpec, on: boolean, set: Record<string, number>): string;
+  switchCommand?(sw: SwitchSpec, on: boolean, ctx: SetpointContext): string;
+  /**
+   * Pictures drawn on the card in a function's section (by the UI's view registry, src/ui/views/).
+   * The module only names the kind and the function; the view reads the snapshot and settings.
+   */
+  views?: { kind: 'rotaryValve'; group: string }[];
   /**
    * Runs after every poll: compute derived readings, reconcile state. May edit the snapshot.
    * `set` is this unit's safety settings (defaults + the user's), e.g. a pump's mL per revolution.

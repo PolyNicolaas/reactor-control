@@ -56,6 +56,9 @@ Pages are **PDF pages** (the printed page numbers are 4 lower from p. 5 on).
 | `?6` | valve port | polled every cycle; read-back of Valve port | manual (p. 33) |
 | `?23` | firmware version, e.g. `231227106` | identify on connect | manual (p. 33, 39) |
 | `?28` | step mode (N) | every 10 polls | manual (p. 33) |
+| `g`, `G<n>` | loop start, repeat n times (0–48000; **0 = forever**) | Dose and Purge: full strokes in one loop; G0 never sent | manual (p. 30) |
+| `M<n>` | delay n ms (0–30000) "to reduce the pressure fluctuation" between a plunger move and a valve switch | 200 ms after every plunger move in a job | manual (p. 30) |
+| `?76` | report pump configuration (format not given) | not used; try on the bench (may report valve type) | manual (p. 33) |
 | `I`, `O`, `E`, `P`, `D`, `a/p/d`, `Y`, `W`, `w`, `z`, `K`, `k`, `L`, `v`, `c`, `S`, `U`, `G/g`, `M`, `H`, `J`, `!`, `s/e`, `>`/`<` | see manual | bench terminal only | manual (p. 22–33) |
 
 Status: `manual` = documented, untested · `bench ✓ <date>, fw <version>` = tried on our unit · `differs` = explain.
@@ -70,6 +73,10 @@ Status: `manual` = documented, untested · `bench ✓ <date>, fw <version>` = tr
 - [ ] `?2` after `V`: increments/s as written?
 - [ ] `B<n>` on the 6-port head; port numbering after `Z` with output port 6.
 - [ ] Reply time (the app waits 400 ms).
+- [ ] Port order on the head: is port 1 the left-most on the arc (as the valve picture draws it)? Turn to port 1 and look.
+- [ ] Loops `g…G<n>` and `M200` inside one string, and does `?0` update during a looped job?
+- [ ] What does `?76` report?
+- [x] Syringe on the bench: 500 µL (barrel), 2026-12-09.
 - [ ] Is the 120 Ω RS-485 terminator on from the factory?
 
 ## Bench log

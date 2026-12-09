@@ -286,7 +286,10 @@ export class DeviceInstance {
       const before = { ...this.snapshot.switches };
       this.driver.derive(this.snapshot, dt, this.safetyValues());
       for (const sw of this.driver.switches) {
-        if (before[sw.key] && !this.snapshot.switches[sw.key]) {
+        if (before[sw.key] && !this.snapshot.switches[sw.key] && sw.doneText) {
+          this.log('info', sw.doneText);
+          this.changes.emit(sw.doneText.toLowerCase());
+        } else if (before[sw.key] && !this.snapshot.switches[sw.key]) {
           this.log('error', `${this.specLabel(sw)} stopped on the unit itself (keypad, overload or end of a dose)`);
           this.changes.emit(`${this.specLabel(sw).toLowerCase()} stopped on the unit`);
         }
@@ -510,8 +513,10 @@ export class DeviceInstance {
   tracking(key: string, now = Date.now()): Tracking {
     const sp = this.driver.setpoints.find((x) => x.key === key);
     if (!sp) return { state: 'unknown', text: '' };
-    const set = this.snapshot.setpoints[key];
     const intended = this.intended[key];
+    // A setpoint the unit cannot report back (no readCmd, e.g. the syringe pump's target volume): the set value
+    // is what was last applied here.
+    const set = sp.readCmd ? this.snapshot.setpoints[key] : intended;
     const actual = sp.actualKey ? this.snapshot.values[sp.actualKey] : undefined;
     const on = sp.switchKey ? this.snapshot.switches[sp.switchKey] : true;
     const swLabel = this.driver.switches.find((x) => x.key === sp.switchKey)?.label ?? 'It';
@@ -524,10 +529,10 @@ export class DeviceInstance {
     if (mismatch) {
       return { ...base, state: 'mismatch', text: `Unit is set to ${f(set)} ${u}, not the ${f(intended)} ${u} you applied. Press Set again to send it.` };
     }
-    if (!on) return { ...base, state: 'off', text: `${swLabel} off · set ${f(set)} ${u} · actual ${f(actual, actual !== undefined && u === '°C' ? 1 : 0)} ${u}` };
+    if (!on) return { ...base, state: 'off', text: `${swLabel} off · set ${f(set)} ${u} · actual ${f(actual, u === '°C' ? 1 : u === 'mL' || u === 'mL/min' ? sp.decimals : 0)} ${u}` };
     if (set === undefined || actual === undefined) return { ...base, state: 'unknown', text: `Set ${f(set)} ${u} · actual ${f(actual)} ${u}` };
     const band = DeviceInstance.band(sp, set);
-    const a = f(actual, u === '°C' ? 1 : 0);
+    const a = f(actual, u === '°C' ? 1 : u === 'mL' || u === 'mL/min' ? sp.decimals : 0);
     if (Math.abs(actual - set) <= band) return { ...base, state: 'ok', text: `Set ${f(set)} ${u} · actual ${a} ${u} ✓` };
     const grace = (sp.graceS ?? 8) * 1000;
     const since = Math.max(this.switchedOnAt[sp.switchKey ?? ''] ?? 0, this.lastWrite[key] ?? 0);
@@ -539,7 +544,8 @@ export class DeviceInstance {
     const hh = this.actualHist[key] ?? [];
     const old = [...hh].reverse().find((x) => now - x.t >= grace);
     const progress = old ? Math.abs(old.v - set) - Math.abs(actual - set) : 0;
-    if (old && progress > Math.max(band / 4, 0.2)) return { ...base, state: 'moving', text: `Set ${f(set)} ${u} · actual ${a} ${u}, ${dir}…` };
+    // "Getting closer" needs at least a quarter band, and 0.2 units unless the band itself is smaller (syringe mL).
+    if (old && progress > Math.max(band / 4, Math.min(0.2, band))) return { ...base, state: 'moving', text: `Set ${f(set)} ${u} · actual ${a} ${u}, ${dir}…` };
     return { ...base, state: 'stuck', text: `${swLabel} is on but ${sp.label.toLowerCase()} is ${a} ${u}, not ${f(set)} ${u}. Not ${dir === 'rising' ? 'getting there' : 'coming down'}; apply the setpoint again or check the unit.` };
   }
 
@@ -659,6 +665,13 @@ export class DeviceInstance {
     this.pending[key] = v;
     this.intended[key] = v;
     this.lastWrite[key] = Date.now();
+    if (sp.local) {
+      this.snapshot.setpoints[key] = v;
+      delete this.pending[key];
+      this.log('info', `${sp.label} set to ${v} ${sp.unit} (kept by the app, sent with the next command that uses it)`);
+      this.changed.emit(this);
+      return;
+    }
     this.changed.emit(this);
     try {
       const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
@@ -678,7 +691,8 @@ export class DeviceInstance {
       const lock = this.lockedBy(key);
       if (lock) throw new Error(`${sw.label} is locked out by a safety stop: ${lock}. Reset it on the card first.`);
     }
-    await this.send(this.driver.switchCommand ? this.driver.switchCommand(sw, on, this.safetyValues()) : on ? sw.on : sw.off);
+    const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
+    await this.send(this.driver.switchCommand ? this.driver.switchCommand(sw, on, ctx) : on ? sw.on : sw.off);
     if (on && !this.snapshot.switches[key]) this.switchedOnAt[key] = Date.now();
     this.snapshot.switches[key] = on;
     this.changed.emit(this);

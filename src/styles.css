@@ -598,8 +598,44 @@ p.hot-badge { display: inline-block; margin: 4px 0; }
   .device-panel .fn { grid-template-columns: 160px minmax(0, 1fr) minmax(0, 1fr); }
   .device-panel .fn-extra { grid-column: 2 / -1; }
 }
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   .device-panel .fn { grid-template-columns: 1fr; }
   .device-panel .fn-head { flex-direction: row; justify-content: space-between; align-items: center; width: 100%; }
   .device-panel .fn-extra { grid-column: auto; }
 }
+
+/* ---------- rotary valve picture (syringe pumps, src/ui/views/rotaryValve.ts) ---------- */
+.valve-view { margin: 8px 0 0; display: grid; justify-items: center; gap: 4px; }
+.valve-svg { width: 100%; max-width: 300px; height: auto; touch-action: manipulation; }
+.valve-caption { margin: 0; color: var(--ink-2); font-size: 13px; text-align: center; }
+.valve-body { fill: var(--tint); stroke: var(--line); stroke-width: 2; }
+.valve-hub { fill: var(--card); stroke: var(--ink-2); stroke-width: 2; }
+.valve-stem { stroke: var(--ink-2); stroke-width: 4; }
+.valve-open { stroke: var(--accent); stroke-width: 8; stroke-linecap: round; }
+.valve-open.unknown { stroke: var(--line); }
+.valve-arrow { fill: var(--card); }
+.valve-route { fill: none; stroke: var(--warn); stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; opacity: 0.35; }
+.valve-port { cursor: pointer; outline: none; }
+.valve-port circle { fill: var(--card); stroke: var(--ink-2); stroke-width: 2; }
+.valve-port:hover circle, .valve-port:focus-visible circle { stroke: var(--accent); stroke-width: 3; }
+.valve-port.is-open circle { fill: var(--accent); stroke: var(--accent); }
+.valve-port.is-open .port-num { fill: #fff; }
+.valve-port.on-route circle { stroke: var(--warn); stroke-width: 3; }
+.port-num { font: 700 14px system-ui, sans-serif; text-anchor: middle; fill: var(--ink); pointer-events: none; }
+.port-role { font: 600 12px system-ui, sans-serif; fill: var(--ink-2); pointer-events: none; }
+.role-flask .port-role { fill: var(--accent); }
+.role-waste .port-role { fill: var(--bad); }
+.role-reagent .port-role { fill: var(--good); }
+.syringe-barrel { fill: var(--card); stroke: var(--ink-2); stroke-width: 2; }
+.syringe-liquid { fill: var(--accent); opacity: 0.35; }
+.syringe-plunger { fill: var(--ink-2); }
+.syringe-text { font: 600 13px system-ui, sans-serif; fill: var(--ink); }
+
+/* ---------- scale with the window (2026-12-09) ----------
+   Grid and flex items default to their content's minimum width. The chart plot is drawn at the width it
+   finds on load, so without these the page could never get narrower than its first width and scrolled
+   sideways. With them every section takes the window's width and the chart (ResizeObserver in chart.ts)
+   redraws to fit. */
+main > *, .panels > *, .chart, .lanes, .lane, .lane-plot { min-width: 0; }
+.lane-plot { overflow: hidden; }
+.caution table { display: block; max-width: 100%; overflow-x: auto; }

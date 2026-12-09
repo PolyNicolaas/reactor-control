@@ -199,4 +199,8 @@ trip, or the last statuses. `peer()` makes a fake partner module for `withPeer` 
   whose commands are in other units or depend on settings (SP30 syringe pump: mL → increments, rate sent with each move,
   initialization through the waste port).
 - Bus units (several on one port, chosen by address in Add device): give the protocol a `bus` (see `MODBUS` and `KEYTO` in `core/protocol.ts`).
+- `local: true` on a setpoint — a value the app keeps and sends inside another command (the SP30's dose and rates).
+- `doneText` on a switch — the unit ends it by itself when the job is done (the SP30's Dose, Purge); logged as that text.
+- `views: [{ kind, group }]` — a picture on the card in that function's section, drawn by `src/ui/views/` (the SP30's
+  rotary valve). Add a new kind there and in `types.ts`.
 - `watchdog` — documented unit watchdog, used once bench-tested.
