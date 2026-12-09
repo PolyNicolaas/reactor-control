@@ -57,7 +57,7 @@ STATION_NAME=hephaestus bash scripts/setup-station.sh
 sudo reboot
 ```
 
-Connect with VNC to `hephaestus.local` (no password). For maintenance: `ssh admin@hephaestus.local`. Quick manual alternative: `chromium --kiosk https://polynicolaas.github.io/reactor-control/`
+The script prints the station's VNC password once (`sudo pi-wayvnc-macos-show-password` shows it again); keep it in the lab's station log, never in this repo. On a Mac, connect with Finder → Go → Connect to Server → `vnc://hephaestus.local` and that password (D66; needs Raspberry Pi OS trixie, 64-bit). `VNC_AUTH=off` gives no password, `VNC_AUTH=on` the Pi login. For maintenance: `ssh admin@hephaestus.local`. Quick manual alternative: `chromium --kiosk https://polynicolaas.github.io/reactor-control/`
 
 Each unit needs one click in the port picker the first time (Add device); after that the page reconnects to allowed ports on its own.
 

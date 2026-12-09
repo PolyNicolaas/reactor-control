@@ -48,11 +48,45 @@ sudo raspi-config nonint do_boot_behaviour B4   # desktop, auto-login
 sudo raspi-config nonint do_vnc 0               # wayvnc on Wayland
 sudo raspi-config nonint do_blanking 1          # 1 = disable blanking
 
-# ---------- VNC without a password (D40) ----------
-# Anyone who can reach this Pi on the network can control it. Known risk, to be revisited.
-VNC_AUTH="${VNC_AUTH:-off}"                     # off = no password; on = Pi user's login
+# ---------- VNC sign-in (D66; D40 for "off") ----------
+# mac = classic 8-character VNC password, so macOS Screen Sharing (Finder > Go > Connect to Server,
+#       vnc://<station>.local) works. Uses pi-wayvnc-macos (github.com/AndrianBdn/pi-wayvnc-macos):
+#       newer wayvnc builds under /opt, stock wayvnc untouched; Raspberry Pi OS trixie, arm64 only.
+#       The password is random per station: write it in the lab's station log, never in this repo.
+#       DES VNC auth is weak and the session is not encrypted: trusted lab network only.
+# off = no password (D40): anyone who can reach this Pi on the network can control it.
+# on  = the Pi user's login (RealVNC/TigerVNC; macOS Screen Sharing can't do this one).
+VNC_AUTH="${VNC_AUTH:-mac}"
+MACVNC_VERSION="${MACVNC_VERSION:-1.1.0}"
 WAYVNC_CFG=/etc/wayvnc/config
-if [[ "$VNC_AUTH" == "off" ]]; then
+if [[ "$VNC_AUTH" == "mac" ]]; then
+  CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+  if [[ "$CODENAME" != "trixie" || "$(dpkg --print-architecture)" != "arm64" ]]; then
+    echo "   !! macOS Screen Sharing mode needs Raspberry Pi OS trixie, 64-bit (this is ${CODENAME:-unknown}, $(dpkg --print-architecture))."
+    echo "   !! Falling back to VNC without a password; use RealVNC Viewer."
+    VNC_AUTH=off
+  fi
+fi
+if [[ "$VNC_AUTH" == "mac" ]]; then
+  echo "==> Setting up a VNC password for macOS Screen Sharing (pi-wayvnc-macos ${MACVNC_VERSION})"
+  sudo mkdir -p /etc/wayvnc && sudo touch "$WAYVNC_CFG"
+  sudo sed -i '/^enable_auth=false/d' "$WAYVNC_CFG"   # left by an earlier VNC_AUTH=off run
+  DEB="pi-wayvnc-macos_${MACVNC_VERSION}-1_arm64.deb"
+  TMPD="$(mktemp -d)"
+  if curl -fL --retry 3 -o "$TMPD/$DEB" \
+       "https://github.com/AndrianBdn/pi-wayvnc-macos/releases/download/v${MACVNC_VERSION}/${DEB}"; then
+    sudo apt-get install -y "$TMPD/$DEB"
+    sudo pi-wayvnc-macos-enable            # re-running keeps the existing password
+    echo
+    echo "   VNC password for this station (write it in the station log now):"
+    sudo pi-wayvnc-macos-show-password
+    echo
+  else
+    echo "   !! Couldn't download $DEB. VNC is left as it was; re-run this script, or use VNC_AUTH=off."
+  fi
+  rm -rf "$TMPD"
+elif [[ "$VNC_AUTH" == "off" ]]; then
+  if command -v pi-wayvnc-macos-disable >/dev/null; then sudo pi-wayvnc-macos-disable || true; fi
   echo "==> Turning off VNC password"
   sudo mkdir -p /etc/wayvnc
   sudo touch "$WAYVNC_CFG"
@@ -61,6 +95,10 @@ if [[ "$VNC_AUTH" == "off" ]]; then
   else
     echo 'enable_auth=false' | sudo tee -a "$WAYVNC_CFG" >/dev/null
   fi
+  sudo systemctl restart wayvnc 2>/dev/null || true
+else   # on: stock wayvnc with the Pi user's login
+  if command -v pi-wayvnc-macos-disable >/dev/null; then sudo pi-wayvnc-macos-disable || true; fi
+  [[ -f "$WAYVNC_CFG" ]] && sudo sed -i '/^enable_auth=false/d' "$WAYVNC_CFG"
   sudo systemctl restart wayvnc 2>/dev/null || true
 fi
 
@@ -133,5 +171,8 @@ echo "$LAUNCHER &" >> "$AUTOSTART"
 
 echo
 echo "==> Done. Reboot with:  sudo reboot"
-echo "    VNC: connect to $( [[ -n "$STATION_NAME" ]] && echo "$STATION_NAME" || hostname ).local $( [[ "$VNC_AUTH" == "off" ]] && echo "(no password)" || echo "with this user's login")."
+VNC_HOW="with this user's login"
+[[ "$VNC_AUTH" == "off" ]] && VNC_HOW="(no password)"
+[[ "$VNC_AUTH" == "mac" ]] && VNC_HOW="with the VNC password above (macOS: Finder > Go > Connect to Server)"
+echo "    VNC: vnc://${FINAL_NAME}.local $VNC_HOW."
 echo "    Log: ~/.cache/reactor-control-launch.log"
