@@ -43,6 +43,8 @@ export const V_MAX = 6000;
 export const MAX_LOOPS = 48000;
 /** Pause after each plunger move before the valve turns, to let the pressure settle (M, p. 30). */
 export const SETTLE_MS = 200;
+/** Pause between turning to waste and emptying, longer than one poll (Empty to waste). */
+export const EMPTY_PAUSE_MS = 1500;
 
 const stroke = (s: DeviceSnapshot) => ((s.values.mode ?? 0) === 0 ? STROKE : 24000);
 
@@ -101,6 +103,8 @@ interface Memory {
   pos?: number;
   port?: number;
   lostInit: number;
+  /** The last movement seen was a push on the flask port. */
+  pushed?: boolean;
   /** The job running (dose or purge), started at that switch's turning on. */
   job?: 'dose' | 'purge';
   doseStart?: number;
@@ -190,6 +194,34 @@ export const sp30: DeviceDriver = {
       confirmOn: 'Switching the drive on initializes the pump: the valve homes, then the plunger is pushed to the top, so EVERYTHING in the syringe goes out of the waste port (Safety → Ports and syringe; default port 6). Make sure that port goes to waste, not to the flask.',
     },
   ],
+  actions: [
+    {
+      // Push the syringe out to waste at the fill rate (or dose rate), leaving it empty for a dose or purge.
+      key: 'empty', label: 'Empty to waste', group: 'plunger', blockedBy: ['dose', 'purge'],
+      confirm: 'Push everything in the syringe out of the waste port (Safety → Ports and syringe; default port 6)? Make sure that port goes to waste.',
+      logText: 'Syringe emptied to waste',
+      command: ({ set, intended, snapshot }) => {
+        if (!snapshot.switches.drive) throw new Error('Switch Drive on first (initializing also empties the syringe to waste).');
+        if (snapshot.values.busy === 1) throw new Error('The pump is still moving; wait for it to stop.');
+        const ml = syringe(set);
+        const rate = intended.fillRate ?? intended.doseRate;
+        if (rate === undefined) throw new Error('Set a Fill rate first: the syringe is emptied at it.');
+        // Pause after the valve turns, so a poll (about every second) sees the valve on waste before the
+        // plunger moves; otherwise a push seen across the turn would be counted as into the flask (errs high).
+        return `B${set.wastePort ?? DEFAULTS.wastePort}M${EMPTY_PAUSE_MS}V${checkV(rate, ml, 'Fill rate')}A0R`;
+      },
+    },
+    {
+      // The app's own counters; nothing is sent to the pump.
+      key: 'zero', label: 'Zero counters', group: 'dose', blockedBy: ['dose'],
+      logText: 'Dosed and Added to flask set to 0',
+      apply: (s) => {
+        s.values.dispensed = 0;
+        s.values.doseDone = 0;
+        s.values.doseLeft = s.setpoints.dose;
+      },
+    },
+  ],
   switchCommand: (sw, on, ctx) => {
     if (!on) return sw.off;
     const { set, intended } = ctx;
@@ -261,12 +293,22 @@ export const sp30: DeviceDriver = {
     s.values.flow = !known ? undefined : s.values.busy === 0 && Math.abs(flow) < 1e-9 ? 0 : flow;
     // Added to flask, erring high so the volume limit stops early:
     // - pushed out while the valve was on the flask port at either end of the poll;
-    // - a refill seen right after a sample on the flask port: that stroke was pushed to the end (a dose ends
-    //   every stroke at 0 before it refills), even if the poll missed the last part.
+    // - a refill seen right after the plunger was PUSHING on the flask port: a dose ends every stroke at 0
+    //   before it refills, so the rest of that stroke went in; and if the valve is back on the flask with the
+    //   plunger below the top, the new stroke has already started pushing from a full syringe.
+    //   (Only after a push: drawing back through the flask port is not adding anything.)
     s.values.dispensed ??= 0;
     if (known && pos !== undefined && m.pos !== undefined) {
-      if (pos < m.pos && (port === flask || m.port === flask)) s.values.dispensed += toMl(m.pos - pos, ml, full);
-      else if (pos > m.pos && m.port === flask && m.pos > 0) s.values.dispensed += toMl(m.pos, ml, full);
+      if (pos < m.pos && (port === flask || m.port === flask)) {
+        s.values.dispensed += toMl(m.pos - pos, ml, full);
+        m.pushed = true;
+      } else if (pos > m.pos) {
+        if (m.pushed && m.port === flask && m.pos > 0) {
+          s.values.dispensed += toMl(m.pos, ml, full);
+          if (port === flask && pos < full) s.values.dispensed += toMl(full - pos, ml, full);
+        }
+        m.pushed = false;
+      }
     }
     // Dosing into the flask = the plunger pushing out with the valve on the flask port (judged on movement:
     // an initialization starts wherever the valve was). A missing position or port while busy counts.
@@ -293,7 +335,9 @@ export const sp30: DeviceDriver = {
         m.job = undefined;
       }
     }
-    // Dose progress: since the last Dose was switched on (stays shown after it ends).
+    // Dose progress: since the last Dose was switched on (stays shown after it ends). Zero counters can
+    // take Added to flask below where the dose started: the dose then counts from there.
+    if (m.doseStart !== undefined && s.values.dispensed < m.doseStart) m.doseStart = s.values.dispensed;
     s.values.doseDone = m.doseStart === undefined ? 0 : Math.max(0, s.values.dispensed - m.doseStart);
     const target = s.setpoints.dose;
     s.values.doseLeft = target === undefined ? undefined : Math.max(0, target - s.values.doseDone);

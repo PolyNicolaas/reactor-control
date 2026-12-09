@@ -301,6 +301,8 @@ export interface DeviceDriver {
    * The module only names the kind and the function; the view reads the snapshot and settings.
    */
   views?: { kind: 'rotaryValve'; group: string }[];
+  /** One-off buttons on the card (Empty syringe, Zero counters): see ActionSpec. */
+  actions?: ActionSpec[];
   /**
    * Runs after every poll: compute derived readings, reconcile state. May edit the snapshot.
    * `set` is this unit's safety settings (defaults + the user's), e.g. a pump's mL per revolution.
@@ -315,6 +317,26 @@ export interface DeviceDriver {
   groups?: FunctionGroup[];
   /** A simulated unit for testing without hardware. */
   simulate(): Transport;
+}
+
+/**
+ * A button on the card for something done once, not switched on and off. It may send one command (built
+ * from settings and what was set), change the snapshot (zero a counter the app keeps), or both.
+ */
+export interface ActionSpec {
+  key: string;
+  label: string;
+  group?: string;
+  /** Asked before it runs. */
+  confirm?: string;
+  /** The command to send; may throw with a readable reason (then nothing happens). */
+  command?(ctx: SetpointContext): string;
+  /** What changes in the app (after the command, if any, was accepted). */
+  apply?(s: DeviceSnapshot): void;
+  /** Logged, e.g. "Syringe emptied to waste". */
+  logText: string;
+  /** Refused while one of these switches is on (a running job). */
+  blockedBy?: string[];
 }
 
 export interface SetpointContext {

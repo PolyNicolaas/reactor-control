@@ -75,9 +75,9 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 
 | Section | What is there |
 | --- | --- |
-| **Dose** | *Dose* switch · Dosed, Left, Added to flask · *Dose* (mL), *Dose rate*, *Fill rate* (kept by the app, sent with the job) |
+| **Dose** | *Dose* switch, *Zero counters* button · Dosed, Left, Added to flask · *Dose* (mL), *Dose rate*, *Fill rate* (kept by the app, sent with the job) |
 | **Purge** | *Purge* switch · *Purge volume* (mL) |
-| **Syringe** | *Drive* switch (initialize / stop) · In syringe, Flow · *Syringe volume* (manual plunger position) · the safety rules |
+| **Syringe** | *Drive* switch (initialize / stop), *Empty to waste* button (`B<waste>M1500V<fill>A0R`) · In syringe, Flow · *Syringe volume* (manual plunger position) · the safety rules |
 | **Valve** | Valve port · *Valve port* setpoint · the valve picture (tap a port to turn the valve) |
 
 - **Purge** primes the reagent line and the syringe: it draws from the reagent port and pushes to the waste port at the fill
@@ -87,7 +87,7 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 - Each is **one command string** the pump runs by itself: `B<from>V<fill>A<n>M200B<to>V<push>A0M200` per stroke, full
   strokes inside `g…G<n>` (p. 30), then a part stroke. The switch turns itself off when the pump is idle again.
   Switching it off sends `TR`. `G0` would loop forever and is never sent (tested).
-- Both need Drive on (initialized) and an empty syringe, and refuse while another job or move runs.
+- Both need Drive on (initialized) and an empty syringe (*Empty to waste* does that), and refuse while another job or move runs.
 - **Syringe size must be entered** (Safety → Ports and syringe): the pump cannot report it. Until then nothing moves
   and volumes show —. Our bench syringe is 0.5 mL (500 µL), which runs 0.05–60 mL/min.
 - The rate and volume limits are choices for the reaction, not pump settings; set them per reaction.

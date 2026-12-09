@@ -698,6 +698,22 @@ export class DeviceInstance {
     this.changed.emit(this);
   }
 
+  /** Run a one-off action (a card button). Throws with a readable message if it cannot. */
+  async runAction(key: string): Promise<void> {
+    const a = this.driver.actions?.find((x) => x.key === key);
+    if (!a) throw new Error(`No action ${key}`);
+    const on = (a.blockedBy ?? []).find((k) => this.snapshot.switches[k]);
+    if (on) throw new Error(`${a.label}: switch ${this.driver.switches.find((s) => s.key === on)?.label ?? on} off first.`);
+    if (a.command) {
+      const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
+      await this.send(a.command(ctx));
+    }
+    a.apply?.(this.snapshot);
+    this.log('info', a.logText);
+    this.changes.emit(a.logText.toLowerCase());
+    this.changed.emit(this);
+  }
+
   /** Sends every stop command. Returns the ones that failed (empty when all went out). */
   async stopAll(): Promise<string[]> {
     const failed: string[] = [];
