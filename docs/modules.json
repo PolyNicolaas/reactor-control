@@ -107,7 +107,7 @@
       "driver": "src/modules/innofluid-st-handypump/module.ts",
       "notes": "docs/manuals/innofluid-st-handypump/notes.md",
       "identifiesAs": "",
-      "connection": "RS-485 Modbus RTU (9600 8E1, address 1–32, several pumps per cable) via USB–RS-485 adapter; RS-232 not used",
+      "connection": "RS-485 Modbus RTU (9600 8E1, address 1–32 set on the knob, several pumps per cable) on the 15-pin external control connector, pin 5 A+, pin 4 B−, via USB–RS-485 adapter; USB-B Modbus port not used yet",
       "buy": "Elexan Scientific (quote 2611051v1: 2 × ST-HandyPump); adapter and cable: Darwin Microfluidics SE-USB-RS232/485, SE-WK-G02",
       "documents": [
         {
@@ -121,6 +121,18 @@
           "url": "(supplied by the vendor; no public URL)",
           "sha256": "eea37ad839130bec1e9e3ab2cbe0f899da79cba1fde3d78bdcbc8796414b7643",
           "retrieved": "2026-11-06"
+        },
+        {
+          "title": "ST-HandyPump User's Manual (Innofluid; sent by the maker)",
+          "docNo": "",
+          "edition": "undated",
+          "language": "EN",
+          "pages": 16,
+          "interfacePages": "3-8",
+          "file": "ST-HandyPump-User_Manual_EN.pdf",
+          "url": "(supplied by the maker; no public URL; not in this repository)",
+          "sha256": "ed82863105700daacaed6197b986635a7fe697612a699c4e3a9a12fbfc5f4e98",
+          "retrieved": "2026-12-09"
         },
         {
           "title": "N Series RS232 Interface Instruction (not used)",
@@ -141,7 +153,7 @@
         "https://elexansci.com",
         "search: Innofluid Modbus protocol peristaltic pump"
       ],
-      "lastFeatureReview": "2026-11-06"
+      "lastFeatureReview": "2026-12-09"
     },
     {
       "id": "innofluid-labv1",
@@ -196,11 +208,35 @@
       "driver": "src/modules/aiiboom-sp30/module.ts",
       "notes": "docs/manuals/aiiboom-sp30/notes.md",
       "identifiesAs": "",
-      "connection": "RS-485 (or RS-232) on a DB15, Keyto OEM protocol (9600 8N1, address 1–15 by DIP switch) via USB–RS-485 adapter; 24 V DC ≥ 2 A on the same DB15",
+      "connection": "RS-485 (or RS-232) on a DA-15, OEM protocol (9600 8N1, address 1–15 by rotary dial 0–E) via USB–RS-485 adapter; 24 V DC 2 A on the same DA-15",
       "buy": "Aiiboom (aiiboom.com), P/N 806010005",
       "documents": [
         {
-          "title": "5A33 Series Syringe Pump Operator's Manual (Keyto; used for the Aiiboom SP30, which has no published manual)",
+          "title": "SP30-Sn Series Manual (Aiiboom, V1.0 draft; sent by the maker, not published)",
+          "docNo": "",
+          "edition": "V1.0 (2026.08)",
+          "language": "EN",
+          "pages": 33,
+          "interfacePages": "8-9, 13-14, 18-32",
+          "file": "SP30-Sn_English_Manual.pdf",
+          "url": "(supplied by the maker; no public URL; not in this repository)",
+          "sha256": "777dd1ed5da2ac383955135e2747b59876171afe83a08f74abfd8a2fc7bf8f84",
+          "retrieved": "2026-12-09"
+        },
+        {
+          "title": "FlowPro v0.1 (Aiiboom's control app; pump profile aiiboom_sp30.json with bench-measured speeds)",
+          "docNo": "",
+          "edition": "0.1",
+          "language": "EN",
+          "pages": 0,
+          "interfacePages": "",
+          "file": "FlowPro_v0.1.zip",
+          "url": "(supplied by the maker; not in this repository)",
+          "sha256": "d9125725bd1b861553d9e30f33f4a119a3eb4c8e109935cb67e97e0d80a85700",
+          "retrieved": "2026-12-09"
+        },
+        {
+          "title": "5A33 Series Syringe Pump Operator's Manual (Keyto; same command set, cited where the SP30 manual is silent)",
           "docNo": "G-5AXX-007",
           "edition": "1.3 (2023-09-21)",
           "language": "EN",

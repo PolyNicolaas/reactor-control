@@ -1,7 +1,8 @@
 # Innofluid ST-HandyPump — notes
 
-**Protocol sheet:** `Standard_RS485_Modbus_Communication_Protocol.pdf` — Innofluid Co., Ltd., "Standard MODBUS Communication Protocol", English, 5 pages, undated. Supplied by Nicolaas with the pump enquiry (2026-11-06); **check** with Elexan that this is the sheet for the ST-HandyPump (it names no model).
+**Protocol sheet:** `Standard_RS485_Modbus_Communication_Protocol.pdf` — Innofluid Co., Ltd., "Standard MODBUS Communication Protocol", English, 5 pages, undated. Supplied by Nicolaas with the pump enquiry (2026-11-06), and sent again by the maker with the user manual (2026-12-09, same file, same hash). The user manual's communication section (p. 7) lists exactly what this sheet's three registers do (start/stop, direction, motor speed, read status), so it is the ST-HandyPump's sheet.
 **SHA-256:** `eea37ad839130bec1e9e3ab2cbe0f899da79cba1fde3d78bdcbc8796414b7643`
+**User manual:** `ST-HandyPump-User_Manual_EN.pdf` — Innofluid, "ST-HandyPump User's Manual", English, 16 pages (12 numbered), undated. Sent by the maker 2026-12-09; not in this repository. **SHA-256:** `ed82863105700daacaed6197b986635a7fe697612a699c4e3a9a12fbfc5f4e98`. Cited as "manual p." (its printed page numbers).
 **Datasheet:** ST-HandyPump, Drifton A/S, 2023 — <https://www.drifton.eu/shop/8-basic-peristaltic-pumps/2569-st-handypump-peristaltic-pump/> (the PDF has no text layer; specs below are from the product page)
 **Also received, not used:** `RS232_Communication_Command_Instruction_for_N_series.pdf` (Innofluid N series RS-232 character commands), SHA-256 `20d9ce53da34e6af7fe92e3a1c5e2ca24fdfd29d6c4006669f7a08450dceec48`. Not used: toggle commands (`q`, `h`), no acknowledgements, a status line pushed every second, one pump per port. The module uses RS-485 Modbus instead (D60).
 **Module:** [`src/modules/innofluid-st-handypump/`](../../../src/modules/innofluid-st-handypump/)
@@ -12,11 +13,19 @@
 
 | Topic | Fact | Source |
 | --- | --- | --- |
-| Drive | 57 closed-loop stepper; 0.1–300 rpm, 0.1 rpm steps (the product page's meta text says 350) | datasheet |
+| Drive | 57 closed-loop stepper; 0.1–300 rpm, 0.1 rpm steps (the product page's meta text says 350) | datasheet; manual p. 8 |
 | Head | HandyPump01: 1 channel, 3 or 6 rollers | datasheet |
 | Flow | 0.0033–365.69 mL/min per channel (water); 13# tubing 0.0033–10.03, 25# 0.1219–365.69 mL/min | datasheet, quote |
 | Power | 100–240 V AC in, 24 V / 1.25 A adapter, < 75 W | datasheet |
-| Interfaces | RS-485 and RS-232; analog 0–5 V / 4–20 mA (0–10 V option) | datasheet |
+| Interfaces | Modbus RTU on **RS-485** (15-pin external control) and on **USB** (Type-B on the pump, "USB printer cable"; use ≥ 9600 baud). Analog 0–5 V / 0–10 V / 4–20 mA; start/stop and direction inputs; run-status output | manual p. 3–8 |
+| External control connector | 15 pins: 1 start/stop, 2 direction, 3 level-mode select, **4 RS-485 B (−)**, **5 RS-485 A (+)**, 6–8 analog in, 9 AGND, 10 isolated common, 11 POWER_GND, 12 OUT_RUN, 13 POWER_VDD, 14–15 internal isolated 5 V. **No RS-485 ground pin is named** | manual p. 3–4, 8 |
+| Address | 1–32, set on the pump: with the pump **stopped**, press the knob, the address flashes bottom right, turn to change, press again to save | manual p. 3 |
+| Level control mode | with pin 3 active, start/stop and direction **cannot be set by communication** (and the keys are off) | manual p. 5 |
+| Keys | Start/Stop toggles; Reverse flips direction; EXT cycles analog modes; hold the knob while running = full speed (prime); back-suction 0–999° and timed dispensing 0–9999 s set by long-presses | manual p. 2–3 |
+| Memory | "power-off memory" (settings kept) | manual p. 9 |
+| Reset | holding EXT while switching on resets every setting | manual p. 3 |
+| Plugs | connect or disconnect external-control plugs only with the power off | manual front page, p. 6 |
+| Solvents | the head is not for organic solvents unless stated, or strongly corrosive liquids | manual p. 10 |
 | Protocol | Modbus RTU | sheet p. 1 |
 | Serial format | 9600 baud; 1 start, 8 data, 1 **even** parity, 1 stop bit; LSB first | sheet p. 1 |
 | Address | 1–32; 0 = broadcast | sheet p. 1 |
@@ -27,7 +36,7 @@
 | Framing | ≥ 3.5 character times of silence between frames; > 1.5 character gap inside a frame = frame discarded | sheet p. 2 |
 | Bad address / bad CRC | No reply at all; the master needs a timeout | sheet p. 2 |
 | Exceptions | function + 80H, then 01 illegal function, 02 illegal data address, 03 illegal data value, 06 pump busy | sheet p. 2–3 |
-| Pump-side pins | Not documented. **check** on arrival (adapter guide, "The pump end") | — |
+| Pump-side pins | 15-pin connector, pin 5 A+, pin 4 B− (no ground pin named) | manual p. 3–4, 8 |
 
 ## Registers
 
@@ -55,8 +64,9 @@ Worked examples (p. 3–4), all reproduced by `src/test/modbus.test.ts`: start `
 ## Bench checks
 
 - [ ] Reply time: longest time from request to reply (the app waits 300 ms: raise `DEFAULT_TIMEOUT_MS` in `core/modbus.ts` if the pump is slower).
-- [ ] Pump-side connector, pins for A+, B−, ground; note them here and in the adapter guide.
-- [ ] Settings menu: RS485/RS232 choice, baud, Slave No., communication on — and whether the pump only answers on its main screen (the LabV does).
+- [x] Pump-side pins: A+ pin 5, B− pin 4 of the 15-pin external control connector (manual p. 3–4, 8). [ ] Connector type (D-sub?) and whether the link needs a ground (no pin named; try A/B only first).
+- [ ] Settings: the manual shows only the address (knob, pump stopped). Baud fixed at 9600? Does the pump answer while a setting screen is open?
+- [ ] USB port: does it show up on the Pi as a serial port (which chip), at 9600 8E1? Then a HandyPump could skip the RS-485 adapter.
 - [ ] `R1001`, `R1000`, `RF1002` answer (function 03 on these registers). **If not, the module needs another way to see "running" (D60).**
 - [ ] Even parity works; if nothing answers with correct wiring, try 8N1 and note it.
 - [ ] `R1000` turns `1` after Start on the keypad and `0` after Stop; how fast.
@@ -67,7 +77,7 @@ Worked examples (p. 3–4), all reproduced by `src/test/modbus.test.ts`: start `
 
 ## Questions
 
-- [ ] Is the "Standard MODBUS" sheet really the ST-HandyPump's map, or does the HandyPump use the Lab V map (start at 1008)? Ask Elexan; the bench `R1008` answers it too (exception 02 = no such register).
+- [x] Is the "Standard MODBUS" sheet the ST-HandyPump's map? Yes: the maker sent it with the HandyPump manual (2026-12-09), and the manual's communication section names the same three functions. Reads (function 03) are still not shown: bench check above.
 
 ## Bench log
 

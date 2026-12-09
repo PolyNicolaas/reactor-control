@@ -67,7 +67,7 @@ direction pin.
 | Pump | RS-485 terminals | Where | Source |
 | --- | --- | --- | --- |
 | LabV1-III | **A+**, **B−**, **GD1** (RS-485 signal ground) | external control port, rear of the pump | LabV Series manual, external control section; Darwin LabV Modbus article |
-| ST-HandyPump | RS-485 is listed; terminals not documented | **check**: rear panel label and the user manual in the box | Drifton/Innofluid datasheet |
+| ST-HandyPump | **pin 5 A+**, **pin 4 B−**; no RS-485 ground pin named | 15-pin external control connector, rear | ST-HandyPump user manual p. 3–4, 8 (maker, 2026-12-09) |
 
 The manuals give terminal **names**, not pin numbers on the connector. **Check** on arrival, in this order:
 
@@ -81,7 +81,7 @@ Write what you find in the pin table below and in each module's `notes.md`, then
 | Pump | Connector type | Pin for A+ | Pin for B− | Pin for ground |
 | --- | --- | --- | --- | --- |
 | LabV1-III | **check** | **check** | **check** | **check** |
-| ST-HandyPump | **check** | **check** | **check** | **check** |
+| ST-HandyPump | 15-pin (type: **check**) | 5 | 4 | none named: try A/B only; **check** with Elexan before using pin 9, 11 or 15 |
 
 > **Unplug and replug the external-control cable only with the pump switched off** (LabV manual).
 
