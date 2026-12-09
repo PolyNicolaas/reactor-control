@@ -15,6 +15,7 @@ Each existing module is a worked example. Read them in this order:
 | [`reglo-icc/`](reglo-icc/) | A different protocol, several channels on one card, values the app computes, safety rules generated per channel, a rule that watches *any* stirrer. |
 | [`innofluid-st-handypump/`](innofluid-st-handypump/) | A binary protocol (Modbus RTU, `core/modbus.ts`), several units on one cable (each card owns an address), a flow computed from rpm with a user setting (`derive(s, dt, set)`). |
 | [`innofluid-labv1/`](innofluid-labv1/) | A second register map on the same transport, an init command that sets the unit's mode, and a rule that guards it. Both Innofluid modules share `shared/innofluid/` (simulator, rules, RS-485 wiring guide). |
+| [`aiiboom-sp30/`](aiiboom-sp30/) | A syringe pump: a unit that **moves to positions** rather than running at a speed, setpoints converted to the wire's units (`formatSetpoint` with `ctx`, `readSetpoint`), a switch built from settings (`switchCommand`), a rule that holds the plumbing, and a bus protocol with a safe resend (`core/keyto.ts`). |
 | [`_template/`](_template/) | The skeleton to copy, every field explained. |
 
 ## What is in a module folder
@@ -168,7 +169,8 @@ page; it reads those modules through `ctx.peers` (read-only: their latest values
 | `overhead-stirrer` | a stirrer with a shaft in the flask | EUROSTAR | RET: *Overhead stirring* |
 | `magnetic-stirrer` | stirs with a stir bar | RET | — |
 | `hotplate`, `heater` | heats the flask | RET | — |
-| `pump`, `dosing` | adds liquid to the flask | Reglo ICC | — |
+| `pump`, `dosing` | adds liquid to the flask | Reglo ICC, Innofluid pumps, SP30 syringe pump | — |
+| `syringe-pump` | doses by plunger position through a valve | SP30 syringe pump | — |
 
 A page is one reactor (one station), so "on the page" means "on this flask".
 
@@ -193,4 +195,8 @@ trip, or the last statuses. `peer()` makes a fake partner module for `withPeer` 
 - `groups`, `derive()` — several channels on one card; values the app computes (Reglo). `derive` also gets the
   unit's safety settings, for a calibration the user enters (Innofluid ST-HandyPump: mL per revolution).
 - `initCommands`, `formatSetpoint`, `parse` — protocol details (Reglo).
+- `formatSetpoint(sp, v, { set, intended, snapshot })`, `readSetpoint`, `switchCommand(sw, on, set)` — setpoints and switches
+  whose commands are in other units or depend on settings (SP30 syringe pump: mL → increments, rate sent with each move,
+  initialization through the waste port).
+- Bus units (several on one port, chosen by address in Add device): give the protocol a `bus` (see `MODBUS` and `KEYTO` in `core/protocol.ts`).
 - `watchdog` — documented unit watchdog, used once bench-tested.

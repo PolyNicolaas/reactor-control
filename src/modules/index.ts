@@ -4,10 +4,11 @@ import { retControlVisc } from './ret-control-visc/module';
 import { regloIcc } from './reglo-icc/module';
 import { handyPump } from './innofluid-st-handypump/module';
 import { labV1 } from './innofluid-labv1/module';
+import { sp30 } from './aiiboom-sp30/module';
 
 // Every module the app can use. A module is a folder in src/modules/ (see README.md there):
 // adding one = copy _template/, fill it in, and list it here.
-export const drivers: DeviceDriver[] = [eurostar60, retControlVisc, regloIcc, handyPump, labV1];
+export const drivers: DeviceDriver[] = [eurostar60, retControlVisc, regloIcc, handyPump, labV1, sp30];
 
 export function getDriver(model: string): DeviceDriver {
   const d = drivers.find((x) => x.model === model);
@@ -17,5 +18,5 @@ export function getDriver(model: string): DeviceDriver {
 
 /** The driver whose unit answered with this name. Modbus units have no name, so they are never auto-detected. */
 export function detectDriver(nameReply: string): DeviceDriver | undefined {
-  return drivers.find((d) => d.protocol?.id !== 'modbus' && d.identify(nameReply));
+  return drivers.find((d) => !d.protocol?.bus && d.identify(nameReply));
 }

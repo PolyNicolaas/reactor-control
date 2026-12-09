@@ -46,6 +46,7 @@ Full list and status: [docs/MODULES.md](docs/MODULES.md).
 - RET control-visc: turn **off** the "Eurostar" option in its system settings, otherwise the heater switches off when the serial cable is unplugged.
 - Reglo ICC: set each channel's tubing inner diameter and rotation direction on the pump. The app sets flow (mL/min) and start/stop.
 - Innofluid pumps: one USB–RS-485 adapter for all of them, daisy-chained; on each pump RS485, 9600 baud, its own Slave No. (address), communication ON, main screen showing. Wiring, adapter and first test: [src/modules/shared/innofluid/RS485-ADAPTER.md](src/modules/shared/innofluid/RS485-ADAPTER.md).
+- Aiiboom SP30 syringe pump: its own USB–RS-485 adapter (different serial settings from the Innofluid cable) and a 24 V DC ≥ 2 A supply, both on the pump's DB15 (pin 1 +24 V, 9/10 GND, 11 A, 12 B — from the Keyto manual, confirm on the pump first). Address = DIP position + 1. In Add device pick *Aiiboom SP30 syringe pump* and its address. Wiring and how the module works: [src/modules/aiiboom-sp30/README.md](src/modules/aiiboom-sp30/README.md).
 
 Serial settings are found automatically (IKA: 9600 7E1, CR LF; Reglo ICC: 9600 8N1, CR). Innofluid pumps (Modbus RTU, 9600 8E1) have no name to report: pick the model and enter the pump's address in Add device, and pick the same adapter port for each pump on the cable.
 
@@ -91,8 +92,9 @@ Cards, polling, chart, STOP ALL, recording and the safety engine pick it up auto
 | --- | --- |
 | `src/main.ts` | Page layout, recording controls, wiring |
 | `src/core/types.ts` | Driver interface (readings, setpoints, switches, groups, derived values) |
-| `src/core/protocol.ts` | Wire protocols: NAMUR (IKA), Ismatec and Modbus RTU — framing, acknowledgements, identify, probe settings |
+| `src/core/protocol.ts` | Wire protocols: NAMUR (IKA), Ismatec, Modbus RTU and Keyto OEM — framing, acknowledgements, identify, probe settings, bus addresses |
 | `src/core/modbus.ts` | Modbus RTU over RS-485: frames, CRC, exceptions in words; several pumps share one port (one bus, an address per card) |
+| `src/core/keyto.ts` | Keyto OEM protocol (syringe pumps): STX…ETX frames, XOR checksum, sequence number and REPEAT bit (a lost reply is resent without a double move), status byte and error codes in words; one bus per port |
 | `src/core/serialTransport.ts` | Web Serial: one command in flight, line and one-character replies, timeouts, dropping late replies |
 | `src/core/probe.ts` | Asks an unknown port what it is, trying each protocol's settings; checks a Modbus pump answers at its address |
 | `src/core/device.ts` | One unit: connect, polling, setpoints with read-back, switches, stop, release, the safety engine (rules, trips, reset) |
