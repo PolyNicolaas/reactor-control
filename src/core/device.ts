@@ -286,7 +286,10 @@ export class DeviceInstance {
       const before = { ...this.snapshot.switches };
       this.driver.derive(this.snapshot, dt, this.safetyValues());
       for (const sw of this.driver.switches) {
-        if (before[sw.key] && !this.snapshot.switches[sw.key]) {
+        if (before[sw.key] && !this.snapshot.switches[sw.key] && sw.doneText) {
+          this.log('info', sw.doneText);
+          this.changes.emit(sw.doneText.toLowerCase());
+        } else if (before[sw.key] && !this.snapshot.switches[sw.key]) {
           this.log('error', `${this.specLabel(sw)} stopped on the unit itself (keypad, overload or end of a dose)`);
           this.changes.emit(`${this.specLabel(sw).toLowerCase()} stopped on the unit`);
         }
@@ -662,6 +665,13 @@ export class DeviceInstance {
     this.pending[key] = v;
     this.intended[key] = v;
     this.lastWrite[key] = Date.now();
+    if (sp.local) {
+      this.snapshot.setpoints[key] = v;
+      delete this.pending[key];
+      this.log('info', `${sp.label} set to ${v} ${sp.unit} (kept by the app, sent with the next command that uses it)`);
+      this.changed.emit(this);
+      return;
+    }
     this.changed.emit(this);
     try {
       const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
@@ -681,7 +691,8 @@ export class DeviceInstance {
       const lock = this.lockedBy(key);
       if (lock) throw new Error(`${sw.label} is locked out by a safety stop: ${lock}. Reset it on the card first.`);
     }
-    await this.send(this.driver.switchCommand ? this.driver.switchCommand(sw, on, this.safetyValues()) : on ? sw.on : sw.off);
+    const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
+    await this.send(this.driver.switchCommand ? this.driver.switchCommand(sw, on, ctx) : on ? sw.on : sw.off);
     if (on && !this.snapshot.switches[key]) this.switchedOnAt[key] = Date.now();
     this.snapshot.switches[key] = on;
     this.changed.emit(this);

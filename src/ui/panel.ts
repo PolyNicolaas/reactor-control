@@ -2,6 +2,7 @@ import type { App } from '../core/app';
 import type { DeviceInstance } from '../core/device';
 import { decimalsFor, fmt, h, openDialog, toast } from './dom';
 import { openTerminal } from './terminal';
+import { makeView } from './views';
 import type { CautionList, FunctionGroup, RuleState, SafetyRule } from '../core/types';
 
 /** Where each module's folder (code + README) can be read. */
@@ -78,7 +79,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
         clearBtns[r.key] = clear;
         tools = h('div', { class: 'tile-tools' }, tare, clear);
       }
-      const tile = h('div', { class: `tile${r.primary ? ' primary' : ''}${r.tareable ? ' tareable' : ''}` }, h('span', { class: 'tile-label' }, r.unit === 'trend' ? r.label : `${r.label} (${r.unit})`), v, note, tools);
+      const tile = h('div', { class: `tile${r.primary ? ' primary' : ''}${r.tareable ? ' tareable' : ''}` }, h('span', { class: 'tile-label' }, r.unit === 'trend' || !r.unit ? r.label : `${r.label} (${r.unit})`), v, note, tools);
       tileEls[r.key] = tile;
       return tile;
   };
@@ -173,7 +174,8 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
     d.setpoints.some((sp) => fnOf(sp.group) === k) ||
     d.switches.some((sw) => fnOf(sw.group) === k) ||
     rules.some((r) => ruleFn(r) === k) ||
-    cautionSpecs.some((c) => fnOf(c.group) === k);
+    cautionSpecs.some((c) => fnOf(c.group) === k) ||
+    (d.views ?? []).some((v) => fnOf(v.group) === k);
   if (inFn(restKey)) fnDefs.push({ key: restKey, label: fnDefs.length ? 'Unit' : d.kind });
   const firstFn = fnDefs.find((f) => inFn(f.key))?.key;
   const sectionUpdates: (() => void)[] = [];
@@ -186,10 +188,12 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
     const sps = d.setpoints.filter((sp) => fnOf(sp.group) === f.key).map(spRowFor);
     const rb = rulesBlock(app, dev, rules.filter((r) => ruleFn(r) === f.key));
     const cbs = cautionSpecs.filter((c) => fnOf(c.group) === f.key).map((c) => cautionBlock(app, dev, c));
+    const vws = (d.views ?? []).filter((v) => fnOf(v.group) === f.key).map((v) => makeView(v.kind, app, dev));
     // Rules elsewhere that watch an activity of this function (stirring); others go to the first section.
     const acts = d.readings.filter((r) => fnOf(r.group) === f.key && r.activity).map((r) => r.activity!.name);
     const wb = watchedBlock(dev, (w) => (w.rule.watchesActivity ? acts.includes(w.rule.watchesActivity) : f.key === firstFn));
     sectionUpdates.push(() => {
+      for (const v of vws) v.update();
       rb?.update();
       for (const c of cbs) c.update();
       wb.update();
@@ -200,7 +204,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
       // One row per function (D57): name and switch | values | setpoints | safety, cautions, watched by.
       // Every column is always there (empty or not) so the columns line up from row to row.
       h('header', { class: 'fn-head' }, h('span', { class: 'fn-name' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), title), sws.length ? h('div', { class: 'fn-switches' }, ...sws) : false),
-      h('div', { class: 'fn-values' }, tiles.length ? h('div', { class: 'tiles' }, ...tiles) : false),
+      h('div', { class: 'fn-values' }, tiles.length ? h('div', { class: 'tiles' }, ...tiles) : false, ...vws.map((v) => v.el)),
       h('div', { class: 'fn-set' }, ...sps),
       h('div', { class: 'fn-extra' }, rb ? rb.el : false, ...cbs.map((c) => c.el), wb.el),
     );
@@ -271,6 +275,10 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
         const tr = dev.tracking(sp.key);
         readEl.textContent = tr.text;
         readEl.dataset.state = tr.state;
+      } else if (sp.local) {
+        // Kept by the app and sent with the command that uses it: nothing to read back from the unit.
+        readEl.textContent = rb === undefined ? 'Not set yet' : `Set to ${fmt(rb, sp.decimals)} ${sp.unit}`;
+        readEl.dataset.state = rb === undefined ? 'unknown' : 'ok';
       } else {
         readEl.textContent = rb === undefined ? 'Device: —' : `Device: ${fmt(rb, sp.decimals)} ${sp.unit} ✓`;
         readEl.dataset.state = 'ok';

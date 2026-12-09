@@ -21,6 +21,8 @@ export class Sp30Slave {
   mode = 0;         // N
   error = 0;        // persistent error (overloads, init error), cleared by initializing
   silent = false;
+  /** Times a G0 (loop forever) was received. The app must never send one. */
+  foreverLoops = 0;
   /** Every syringe-emptying the pump did into a port, for tests: [port, increments]. */
   readonly pushedOut: [number, number][] = [];
   private queue: Action[] = [];
@@ -45,6 +47,11 @@ export class Sp30Slave {
     let left = dt;
     while (left > 0 && this.queue.length) {
       const a = this.queue[0];
+      if (a.kind === 'speed') {
+        this.speed = a.v;
+        this.queue.shift();
+        continue;
+      }
       if (a.kind === 'wait') {
         const used = Math.min(left, a.s);
         a.s -= used;
@@ -103,8 +110,18 @@ export class Sp30Slave {
     }
     if (!cmd.endsWith('R')) return { status: this.status(), data: '' }; // stored, not executed (p. 22)
     const body = cmd.slice(0, -1);
-    const toks = [...body.matchAll(/([A-Za-z!])(\d+(?:,\d+)*)?/g)];
+    let toks = [...body.matchAll(/([A-Za-z!])(\d+(?:,\d+)*)?/g)];
     if (toks.map((t) => t[0]).join('') !== body) return { status: this.status(2), data: '' };
+    // Loops (p. 30): g marks the start, G<n> repeats what is between n times; G0 = forever (capped here, and
+    // recorded so a test can prove the app never sends it).
+    const gi = toks.findIndex((t) => t[1] === 'g');
+    const Gi = toks.findIndex((t) => t[1] === 'G');
+    if (Gi >= 0) {
+      const n = Number(toks[Gi][2] ?? 0);
+      if (n === 0) this.foreverLoops++;
+      const loopBody = toks.slice(gi + 1, Gi);
+      toks = [...toks.slice(0, gi < 0 ? 0 : gi), ...Array.from({ length: n === 0 ? 1000 : n }, () => loopBody).flat(), ...toks.slice(Gi + 1)];
+    }
     if (toks.some((t) => t[1] === 'T')) {
       this.queue = [];
       return { status: this.status(), data: '' };
@@ -120,19 +137,21 @@ export class Sp30Slave {
       if ('Aa'.includes(c) && (n === undefined || n > 3000)) return { status: this.status(3), data: '' };
       if (c === 'V' && (n === undefined || n < 5 || n > 6000)) return { status: this.status(3), data: '' };
       if ('BIOE'.includes(c) && n !== undefined && (n < 1 || n > this.ports)) return { status: this.status(3), data: '' };
-      if (!'NZYWVABIOETPDapd'.includes(c)) return { status: this.status(2), data: '' };
+      if (!'NZYWVABIOETPDapdM'.includes(c)) return { status: this.status(2), data: '' };
     }
     let target = this.pos;
     for (const [, c, arg] of toks) {
       const args = (arg ?? '').split(',').filter(Boolean).map(Number);
       const n = args[0];
       if (c === 'N') this.mode = n ?? 0;
-      else if (c === 'V') this.speed = n!;
+      else if (c === 'V') this.queue.push({ kind: 'speed', v: n! });
+      else if (c === 'M') this.queue.push({ kind: 'wait', s: (n ?? 0) / 1000 });
       else if ('ZY'.includes(c)) {
         const out = args[2] || this.ports;
         this.queue.push({ kind: 'wait', s: 0.3, done: () => { this.port = out; this.error = 0; } });
         this.queue.push({ kind: 'wait', s: 0, done: () => { if (this.pos > 0) this.pushedOut.push([this.port, this.pos]); } });
-        this.queue.push({ kind: 'wait', s: 0.5, done: () => { this.pos = 0; this.speed = 1400; this.initialized = true; } });
+        this.queue.push({ kind: 'wait', s: 0.5, done: () => { this.pos = 0; this.initialized = true; } });
+        this.queue.push({ kind: 'speed', v: 1400 }); // speed back to its default (p. 27)
         target = 0;
       } else if ('BIOE'.includes(c)) {
         const to = n ?? (c === 'O' ? this.ports : 1);
@@ -153,7 +172,8 @@ export class Sp30Slave {
 
 interface Wait { kind: 'wait'; s: number; done?: () => void }
 interface Move { kind: 'move'; to: number; jamAt?: number }
-type Action = Wait | Move;
+interface Speed { kind: 'speed'; v: number }
+type Action = Wait | Move | Speed;
 
 /** The Transport a simulated card uses: text command → real OEM frame → Sp30Slave → real reply → text. */
 export class Sp30SimTransport implements Transport {

@@ -1,31 +1,37 @@
 import { KEYTO } from '../../core/protocol';
 import { errorCode, isIdle, parseReplyText } from '../../core/keyto';
-import type { DeviceDriver, DeviceSnapshot } from '../../core/types';
+import type { DeviceDriver, DeviceSnapshot, SetpointContext } from '../../core/types';
 import { sp30Safety, DEFAULTS } from './safety';
 import { Sp30Sim } from './sim';
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 // Aiiboom SP30-S6-01 — 30 mm syringe pump with a 6-port rotary shear valve (P/N 806010005).
-// The module to read for: a unit that MOVES TO POSITIONS instead of running at a speed. The card's
-// setpoints are a target volume in the syringe and a rate; the app turns them into plunger increments.
+// The module to read for: a unit that MOVES TO POSITIONS instead of running at a speed, and jobs the unit
+// runs by itself (a dose, a purge: the syringe refilled as often as needed) started from one switch.
 //
-// Sources (docs/manuals/aiiboom-sp30/notes.md): Aiiboom publishes no manual. The user chose to run the
-// pump on the Keyto 5A33 manual (G-5AXX-007 v1.3), the same 30 mm design and command set (Cavro-style).
-// Every page below is a PDF page of that manual. What our pump really does is a bench check, row by row.
+// Sources (docs/manuals/aiiboom-sp30/notes.md): Aiiboom publishes no manual. The pump is run on the Keyto
+// 5A33 manual (G-5AXX-007 v1.3), the same 30 mm design and command set (Cavro-style). Pages are PDF pages.
+// Bench 2026-12-09: our pump answers on DB15 pins 11/12 at 9600 8N1 in OEM framing, firmware SP30SXH0.3V1.2.2_STD_6.
 //
 // How the app drives it:
 // - OEM serial protocol (core/keyto.ts): checksummed frames, and a lost reply is resent with the REPEAT
-//   bit so the pump cannot move twice (p. 19–20). 9600 8N1, address 1–15 from the DIP switch (p. 11–12).
+//   bit so the pump cannot run a command twice (p. 19–20). Address 1–15 from the address switch.
 // - Drive ON = initialize: N0 (3000 increments per stroke, p. 22) then Z with the waste port as the
-//   output port (p. 24). Initializing pushes the plunger to the top, so the syringe's contents go out of
-//   that port: the card asks first. Drive OFF and Stop all = T, terminate (p. 31).
-// - Syringe volume (setpoint) = absolute plunger position: 0 mL = plunger at the top, full stroke = the
-//   syringe's size (a safety setting). Every move is sent with its rate: "V<inc/s>A<position>R" (p. 27–28),
-//   because initializing resets the speed to the pump's fast default (p. 27).
-// - Valve port (setpoint) = "B<n>R", optimal path to port n (p. 26). The pump refuses a new move while it
-//   is still moving (error 15, p. 44): the card shows the refusal, nothing is queued.
-// - Polled: status (Q, p. 33), plunger position (?0), valve port (?6), the pump's own speed (?2), step
-//   mode (?28) (Table 45, p. 32–33). Flow and "Added to flask" are worked out from the plunger position.
+//   output port (p. 24): the syringe is emptied there, so the card asks first. OFF and Stop all = T (p. 31).
+// - PURGE and DOSE (switches): the card keeps Purge volume, Dose, Dose rate and Fill rate (local setpoints:
+//   nothing is sent when they are set). Switching one on sends the whole job as ONE command string that
+//   the pump runs by itself, with the loop commands g…G (p. 30):
+//     per stroke  B<reagent> V<fill> A<n> M200  B<to> V<push> A0 M200
+//   full strokes in a loop, then one part stroke for the rest. Purge pushes to the waste port at the fill
+//   rate (fills the reagent line and syringe, no air); Dose pushes to the flask port at the dose rate.
+//   The switch turns itself off when the pump is idle again. G0 means "loop forever" (p. 30): never sent.
+//   If the Pi or the link fails, the pump finishes the job (each move ends by itself); the Status reading
+//   rule keeps sending T until the pump answers.
+// - Manual moves: Syringe volume = absolute plunger position in mL ("A", p. 27), at the fill rate when
+//   drawing in and the dose rate when pushing out; Valve port = "B<n>R", optimal path (p. 26). The pump
+//   refuses a move while it moves (error 15, p. 44): the card shows the refusal.
+// - Polled: Q (status), ?0 (position), ?6 (valve port), ?2 (the pump's current speed), ?28 (step mode)
+//   (Table 45, p. 32–33). Flow, Added to flask and Dosed are worked out from the plunger position and port.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Increments per full stroke in step mode N0 (p. 22, p. 27). The app always initializes in N0. */
@@ -33,6 +39,10 @@ export const STROKE = 3000;
 /** Speed range in increments per second (V, Table 33, p. 28). */
 export const V_MIN = 5;
 export const V_MAX = 6000;
+/** Loop count range (G, Table 37, p. 30); 0 = forever and is never sent. */
+export const MAX_LOOPS = 48000;
+/** Pause after each plunger move before the valve turns, to let the pressure settle (M, p. 30). */
+export const SETTLE_MS = 200;
 
 const stroke = (s: DeviceSnapshot) => ((s.values.mode ?? 0) === 0 ? STROKE : 24000);
 
@@ -43,8 +53,62 @@ export const toMl = (inc: number, ml: number, full = STROKE) => (inc / full) * m
 export const rateToV = (mlMin: number, ml: number) => Math.round(((mlMin / 60) * STROKE) / ml);
 export const vToRate = (v: number, ml: number) => ((v * ml) / STROKE) * 60;
 
-interface Memory { pos?: number; port?: number; lostInit: number }
+export interface TransferPlan {
+  cmd: string;
+  /** Full strokes, then one part stroke of `rest` increments (0 = none). */
+  full: number;
+  rest: number;
+  /** What the plan actually moves (whole increments), mL. */
+  ml: number;
+}
+
+/**
+ * One command string that moves `volumeMl` from the `fromPort` to the `toPort`: fill, push, repeat.
+ * The syringe must be empty at the start; it is empty at the end, with the valve on `toPort`.
+ */
+export function planTransfer(o: { volumeMl: number; syringeMl: number; fillRate: number; pushRate: number; fromPort: number; toPort: number; what?: string }): TransferPlan {
+  const what = o.what ?? 'A transfer';
+  const total = toInc(o.volumeMl, o.syringeMl);
+  if (total < 1) throw new Error(`${what} of ${o.volumeMl} mL is less than one plunger step of a ${o.syringeMl} mL syringe (${tidy(o.syringeMl / STROKE)} mL)`);
+  if (o.fromPort === o.toPort) throw new Error(`${what} would draw from and push to the same port (${o.fromPort})`);
+  const fillV = checkV(o.fillRate, o.syringeMl, 'Fill rate');
+  const pushV = checkV(o.pushRate, o.syringeMl, o.what === 'Purge' ? 'Fill rate' : 'Dose rate');
+  const full = Math.floor(total / STROKE);
+  const rest = total - full * STROKE;
+  if (full > MAX_LOOPS) throw new Error(`That needs ${full} strokes; the pump loops at most ${MAX_LOOPS} times`);
+  const one = (n: number) => `B${o.fromPort}V${fillV}A${n}M${SETTLE_MS}B${o.toPort}V${pushV}A0M${SETTLE_MS}`;
+  let cmd = '';
+  if (full === 1) cmd += one(STROKE);
+  else if (full > 1) cmd += `g${one(STROKE)}G${full}`; // full ≥ 2, never G0
+  if (rest > 0) cmd += one(rest);
+  cmd += 'R';
+  if (cmd.length > 250) throw new Error('Command too long for the pump (255 bytes, p. 22)');
+  return { cmd, full, rest, ml: toMl(total, o.syringeMl) };
+}
+
+/** What every job (dose, purge) needs before it starts. */
+function readyForJob(job: string, { snapshot }: SetpointContext): void {
+  if (!snapshot.switches.drive) throw new Error(`Switch Drive on first: the pump must be initialized before a ${job}.`);
+  if (snapshot.switches.dose || snapshot.switches.purge) throw new Error('A dose or purge is already running.');
+  if ((snapshot.values.mode ?? 0) !== 0) throw new Error(`The pump is in step mode N${snapshot.values.mode}; switch Drive off and on to initialize it in N0 first.`);
+  if (snapshot.values.busy === 1) throw new Error('The pump is still moving; wait for it to stop.');
+  if ((snapshot.values.pos ?? 0) > 1) {
+    throw new Error(`The syringe still holds ${(snapshot.values.volume ?? 0).toFixed(3)} mL. Empty it first (Valve port → waste, Syringe volume → 0), so only fresh reagent is moved.`);
+  }
+}
+
+interface Memory {
+  pos?: number;
+  port?: number;
+  lostInit: number;
+  /** The job running (dose or purge), started at that switch's turning on. */
+  job?: 'dose' | 'purge';
+  doseStart?: number;
+  seenBusy: boolean;
+  jobPolls: number;
+}
 const memory = new WeakMap<object, Memory>();
+const JOBS = ['dose', 'purge'] as const;
 
 export const sp30: DeviceDriver = {
   model: 'aiiboomSp30',
@@ -53,13 +117,16 @@ export const sp30: DeviceDriver = {
   kind: 'Syringe pump',
   protocol: KEYTO,
   serial: { baudRate: 9600, dataBits: 8, parity: 'none', stopBits: 1, flowControl: 'none' },
-  // A bus unit has no name: any status reply to ?23 (firmware, e.g. "S96 231227106", p. 39) means a pump is there.
+  // A bus unit has no name: any status reply to ?23 (firmware, e.g. "S96 SP30SXH0.3V1.2.2_STD_6") means a pump is there.
   identify: (reply) => /^S\d+ \S+/.test(reply.trim()),
   provides: ['pump', 'dosing', 'syringe-pump'],
   groups: [
-    { key: 'plunger', label: 'Syringe', channel: true },
+    { key: 'dose', label: 'Dose', channel: true },
+    { key: 'purge', label: 'Purge' },
+    { key: 'plunger', label: 'Syringe' },
     { key: 'valve', label: 'Valve' },
   ],
+  views: [{ kind: 'rotaryValve', group: 'valve' }],
   // Every reply is "S<status> <data>". A query's number is its data; Q has no data, so it is the status byte.
   parse: (reply) => {
     const r = parseReplyText(reply);
@@ -69,36 +136,38 @@ export const sp30: DeviceDriver = {
     return Number.isFinite(n) ? n : undefined;
   },
   readings: [
-    { key: 'volume', label: 'In syringe', unit: 'mL', chart: true, primary: true, decimals: 3, group: 'plunger' },
+    { key: 'doseDone', label: 'Dosed', unit: 'mL', chart: true, primary: true, decimals: 3, group: 'dose' },
+    { key: 'doseLeft', label: 'Left', unit: 'mL', decimals: 3, group: 'dose' },
+    { key: 'dispensed', label: 'Added to flask', unit: 'mL', decimals: 3, group: 'dose' },
+    { key: 'volume', label: 'In syringe', unit: 'mL', chart: true, decimals: 3, group: 'plunger' },
     { key: 'flow', label: 'Flow', unit: 'mL/min', chart: true, decimals: 3, group: 'plunger' },
-    { key: 'dispensed', label: 'Added to flask', unit: 'mL', decimals: 3, group: 'plunger' },
     // Status byte (Table 6, p. 18–19): 96 idle, 64 busy, low 4 bits an error code. Every poll.
     { key: 'status', label: 'Status byte', unit: 'code', cmd: 'Q', hidden: true, group: 'plunger' },
     { key: 'busy', label: 'Moving', unit: '0/1', hidden: true, group: 'plunger' },
     { key: 'error', label: 'Error code', unit: 'code', hidden: true, group: 'plunger' },
     { key: 'pos', label: 'Plunger position', unit: 'inc', cmd: '?0', hidden: true, group: 'plunger' },
-    // Step mode set by N (?28): the app needs N0; recorded so a run shows it.
+    // The pump's speed now (V, ?2): the fill speed while filling, the push speed while pushing.
+    { key: 'speed', label: 'Pump speed', unit: 'inc/s', cmd: '?2', hidden: true, group: 'plunger' },
+    { key: 'pumpRate', label: 'Pump speed', unit: 'mL/min', hidden: true, group: 'plunger' },
     { key: 'mode', label: 'Step mode', unit: 'N', cmd: '?28', everyN: 10, hidden: true, group: 'plunger' },
     // 1 while the plunger pushes out of the flask port (what "Dose only while stirring" watches).
-    { key: 'running', label: 'Dosing into flask', unit: '0/1', hidden: true, group: 'plunger' },
+    { key: 'running', label: 'Dosing into flask', unit: '0/1', hidden: true, group: 'dose' },
     { key: 'capacity', label: 'Syringe size', unit: 'mL', hidden: true, group: 'plunger' },
     { key: 'rateMax', label: 'Fastest rate', unit: 'mL/min', hidden: true, group: 'plunger' },
     { key: 'port', label: 'Valve port', unit: '', cmd: '?6', decimals: 0, group: 'valve' },
     { key: 'portCount', label: 'Ports', unit: '', hidden: true, group: 'valve' },
   ],
   setpoints: [
+    { key: 'dose', label: 'Dose', unit: 'mL', cmd: 'dose', local: true, min: 0.001, max: 1000, step: 0.001, decimals: 3, tolerance: 0, group: 'dose' },
+    { key: 'doseRate', label: 'Dose rate', unit: 'mL/min', cmd: 'doseRate', local: true, min: 0.001, max: 1500, step: 0.001, decimals: 3, tolerance: 0, maxKey: 'rateMax', group: 'dose' },
+    { key: 'fillRate', label: 'Fill rate', unit: 'mL/min', cmd: 'fillRate', local: true, min: 0.001, max: 1500, step: 0.001, decimals: 3, tolerance: 0, maxKey: 'rateMax', group: 'dose' },
+    { key: 'purgeMl', label: 'Purge volume', unit: 'mL', cmd: 'purgeMl', local: true, min: 0.001, max: 1000, step: 0.001, decimals: 3, tolerance: 0, group: 'purge' },
     {
-      // Where the plunger should be, as mL held in the syringe: lower it to aspirate, raise it to dispense.
+      // Manual move: where the plunger should be, as mL held in the syringe.
       key: 'volume', label: 'Syringe volume', unit: 'mL', cmd: 'A',
       min: 0, max: 12.5, step: 0.001, decimals: 3, tolerance: 0.002,
       actualKey: 'volume', switchKey: 'drive', maxKey: 'capacity', group: 'plunger',
       band: 0.002, graceS: 3,
-    },
-    {
-      key: 'rate', label: 'Rate', unit: 'mL/min', cmd: 'V', readCmd: '?2',
-      min: 0.001, max: 1500, step: 0.001, decimals: 3,
-      // V is a whole number of increments per second, so a rate is rounded to the nearest step (≤ 10 % at the slowest).
-      tolerance: 0.001, toleranceRel: 0.1, maxKey: 'rateMax', group: 'plunger',
     },
     {
       key: 'port', label: 'Valve port', unit: '', cmd: 'B', readCmd: '?6',
@@ -107,81 +176,148 @@ export const sp30: DeviceDriver = {
   ],
   switches: [
     {
+      key: 'dose', label: 'Dose', on: 'dose', off: 'TR', group: 'dose',
+      doneText: 'Dose finished',
+      confirmOn: 'Start the dose? The pump draws from the reagent port and pushes into the flask port at the dose rate, refilling until the whole dose is in (Safety → Ports and syringe shows the ports).',
+    },
+    {
+      key: 'purge', label: 'Purge', on: 'purge', off: 'TR', group: 'purge',
+      doneText: 'Purge finished',
+      confirmOn: 'Start the purge? The pump draws from the reagent port and pushes to the WASTE port at the fill rate until the purge volume has gone through, filling the reagent line and the syringe without air. Make sure the waste port goes to a waste container.',
+    },
+    {
       key: 'drive', label: 'Drive', on: 'Z', off: 'TR', group: 'plunger',
       confirmOn: 'Switching the drive on initializes the pump: the valve homes, then the plunger is pushed to the top, so EVERYTHING in the syringe goes out of the waste port (Safety → Ports and syringe; default port 6). Make sure that port goes to waste, not to the flask.',
     },
   ],
-  switchCommand: (sw, on, set) => {
+  switchCommand: (sw, on, ctx) => {
     if (!on) return sw.off;
-    // Initialization force by syringe size (Table 18, p. 24): full for ≥ 1 mL, less for small syringes.
-    const ml = set.syringeMl ?? DEFAULTS.syringeMl;
-    const force = ml >= 1 ? 0 : ml >= 0.25 ? 1 : 2;
-    // N0 first: positions and speeds in 3000 increments per stroke (p. 22). Z<force>,<input port>,<output port>
-    // (Table 19, p. 24): input left at port 1, output = the waste port, where the syringe is emptied.
-    return `N0Z${force},0,${set.wastePort ?? DEFAULTS.wastePort}R`;
+    const { set, intended } = ctx;
+    const ml = syringe(set);
+    const reagent = set.reagentPort ?? DEFAULTS.reagentPort;
+    if (sw.key === 'drive') {
+      // Initialization force by syringe size (Table 18, p. 24): full for ≥ 1 mL, less for small syringes.
+      const force = ml >= 1 ? 0 : ml >= 0.25 ? 1 : 2;
+      // N0 first: positions and speeds in 3000 increments per stroke (p. 22). Z<force>,<input port>,<output port>
+      // (Table 19, p. 24): input left at port 1, output = the waste port, where the syringe is emptied.
+      return `N0Z${force},0,${set.wastePort ?? DEFAULTS.wastePort}R`;
+    }
+    if (sw.key === 'purge') {
+      readyForJob('purge', ctx);
+      const vol = intended.purgeMl;
+      const fill = intended.fillRate;
+      if (vol === undefined) throw new Error('Set a Purge volume (mL) first: enough to fill the reagent line and the syringe, plus some.');
+      if (fill === undefined) throw new Error('Set a Fill rate (mL/min) first: the purge draws and pushes at it.');
+      return planTransfer({ what: 'Purge', volumeMl: vol, syringeMl: ml, fillRate: fill, pushRate: fill, fromPort: reagent, toPort: set.wastePort ?? DEFAULTS.wastePort }).cmd;
+    }
+    // Dose
+    readyForJob('dose', ctx);
+    const dose = intended.dose;
+    const doseRate = intended.doseRate;
+    if (dose === undefined) throw new Error('Set a Dose (mL) first.');
+    if (doseRate === undefined) throw new Error('Set a Dose rate (mL/min) first.');
+    return planTransfer({
+      what: 'A dose', volumeMl: dose, syringeMl: ml,
+      fillRate: intended.fillRate ?? doseRate, pushRate: doseRate,
+      fromPort: reagent, toPort: set.flaskPort ?? DEFAULTS.flaskPort,
+    }).cmd;
   },
   formatSetpoint: (sp, v, { set, intended, snapshot }) => {
-    const ml = set.syringeMl ?? DEFAULTS.syringeMl;
+    if (snapshot.switches.dose || snapshot.switches.purge) throw new Error('A dose or purge is running: switch it off first.');
     if (sp.key === 'port') return `B${v}R`;
+    const ml = syringe(set);
     if ((snapshot.values.mode ?? 0) !== 0) throw new Error(`The pump is in step mode N${snapshot.values.mode}; switch Drive off and on to initialize it in N0 first.`);
-    if (sp.key === 'rate') return `V${checkV(v, ml)}R`;
-    // volume: every move carries its rate, because initializing resets the pump's speed to its fast default.
-    const rate = intended.rate;
-    if (rate === undefined) throw new Error('Set a Rate first. After initializing, the pump\'s own speed is its fast default (p. 27), too fast to dose with.');
+    // volume: drawing in at the fill rate, pushing out at the dose rate. Every move carries its speed, because
+    // initializing resets the pump's speed to its fast default (p. 27).
     const inc = toInc(v, ml);
     if (inc < 0 || inc > STROKE) throw new Error(`${v} mL is outside a ${ml} mL syringe`);
-    return `V${checkV(rate, ml)}A${inc}R`;
+    const drawing = inc > (snapshot.values.pos ?? 0);
+    const rate = drawing ? (intended.fillRate ?? intended.doseRate) : intended.doseRate;
+    if (rate === undefined) throw new Error(`Set a ${drawing ? 'Fill rate (or Dose rate)' : 'Dose rate'} first. After initializing, the pump's own speed is its fast default (p. 27), too fast to dose with.`);
+    return `V${checkV(rate, ml, drawing ? 'Fill rate' : 'Dose rate')}A${inc}R`;
   },
-  readSetpoint: (sp, raw, set) => (sp.key === 'rate' ? vToRate(raw, set.syringeMl ?? DEFAULTS.syringeMl) : raw),
   stopCommands: ['TR'],
   derive: (s, dt, set) => {
-    const m = memory.get(s) ?? { lostInit: 0 };
+    const m = memory.get(s) ?? { lostInit: 0, seenBusy: false, jobPolls: 0 };
     memory.set(s, m);
-    const ml = set.syringeMl ?? DEFAULTS.syringeMl;
+    // Syringe size not set yet: positions are known, volumes are not (nothing can move until it is set).
+    const known = (set.syringeMl ?? 0) > 0;
+    const ml = known ? set.syringeMl : 1;
     const flask = set.flaskPort ?? DEFAULTS.flaskPort;
     const st = s.values.status;
     s.values.busy = st === undefined ? undefined : isIdle(st) ? 0 : 1;
     s.values.error = st === undefined ? undefined : errorCode(st);
-    s.values.capacity = ml;
-    s.values.rateMax = vToRate(V_MAX, ml);
+    s.values.capacity = known ? ml : undefined;
+    s.values.rateMax = known ? vToRate(V_MAX, ml) : undefined;
     s.values.portCount = set.ports ?? DEFAULTS.ports;
+    s.values.pumpRate = s.values.speed === undefined || !known ? undefined : vToRate(s.values.speed, ml);
     const full = stroke(s);
     const pos = s.values.pos;
     const port = s.values.port;
-    s.values.volume = pos === undefined ? undefined : toMl(pos, ml, full);
+    s.values.volume = pos === undefined || !known ? undefined : toMl(pos, ml, full);
     // Flow from the plunger's own position: positive = pushed out of the syringe, negative = drawn in.
     let flow = 0;
-    if (pos !== undefined && m.pos !== undefined && dt > 0) flow = ((toMl(m.pos, ml, full) - toMl(pos, ml, full)) / dt) * 60;
-    s.values.flow = s.values.busy === 0 && Math.abs(flow) < 1e-9 ? 0 : flow;
-    // Added to flask: what was pushed out while the valve was on the flask port at either end of the poll
-    // (errs high: a valve turned mid-poll counts as into the flask, so the volume limit stops early).
-    if (pos !== undefined && m.pos !== undefined && pos < m.pos && (port === flask || m.port === flask)) {
-      s.values.dispensed = (s.values.dispensed ?? 0) + toMl(m.pos - pos, ml, full);
-    }
+    if (known && pos !== undefined && m.pos !== undefined && dt > 0) flow = ((toMl(m.pos, ml, full) - toMl(pos, ml, full)) / dt) * 60;
+    s.values.flow = !known ? undefined : s.values.busy === 0 && Math.abs(flow) < 1e-9 ? 0 : flow;
+    // Added to flask, erring high so the volume limit stops early:
+    // - pushed out while the valve was on the flask port at either end of the poll;
+    // - a refill seen right after a sample on the flask port: that stroke was pushed to the end (a dose ends
+    //   every stroke at 0 before it refills), even if the poll missed the last part.
     s.values.dispensed ??= 0;
-    // Dosing = the plunger pushing out with the valve on the flask port. Judged on movement, not on "busy":
-    // an initialization starts with the valve wherever it was, then turns it to waste before the plunger moves
-    // (p. 24). A missing position or port while busy counts as dosing (errs towards the rules acting).
+    if (known && pos !== undefined && m.pos !== undefined) {
+      if (pos < m.pos && (port === flask || m.port === flask)) s.values.dispensed += toMl(m.pos - pos, ml, full);
+      else if (pos > m.pos && m.port === flask && m.pos > 0) s.values.dispensed += toMl(m.pos, ml, full);
+    }
+    // Dosing into the flask = the plunger pushing out with the valve on the flask port (judged on movement:
+    // an initialization starts wherever the valve was). A missing position or port while busy counts.
     const onFlask = port === flask || (port === undefined && m.port === flask);
     const pushing = flow > 1e-9 || (pos === undefined && s.values.busy === 1);
     s.values.running = onFlask && pushing ? 1 : 0;
     if (pos !== undefined) m.pos = pos;
     if (port !== undefined) m.port = port;
+    // Jobs run on the pump; one is over when the pump is idle again with no error (an error is the Pump
+    // error rule's to report, and its stop switches the job off).
+    const on = JOBS.find((j) => s.switches[j]);
+    if (on && m.job !== on) {
+      m.job = on;
+      if (on === 'dose') m.doseStart = s.values.dispensed;
+      m.seenBusy = false;
+      m.jobPolls = 0;
+    }
+    if (m.job) {
+      m.jobPolls++;
+      if (s.values.busy === 1) m.seenBusy = true;
+      if (!s.switches[m.job]) m.job = undefined;
+      else if (s.values.busy === 0 && !s.values.error && (m.seenBusy || m.jobPolls >= 3)) {
+        s.switches[m.job] = false;
+        m.job = undefined;
+      }
+    }
+    // Dose progress: since the last Dose was switched on (stays shown after it ends).
+    s.values.doseDone = m.doseStart === undefined ? 0 : Math.max(0, s.values.dispensed - m.doseStart);
+    const target = s.setpoints.dose;
+    s.values.doseLeft = target === undefined ? undefined : Math.max(0, target - s.values.doseDone);
     // Error 7 while idle on two polls = the pump is no longer initialized (power cycle): the drive is off.
+    // (Our pump showed no error 7 before its first initialization; bench check.)
     m.lostInit = s.values.error === 7 && s.values.busy === 0 ? m.lostInit + 1 : 0;
     if (m.lostInit >= 2) s.switches.drive = false;
   },
   safety: sp30Safety,
   simulate: () => new Sp30Sim().transport,
-  status: (s) => (s.values.busy === 1 ? 'Pumping' : 'Idle'),
+  status: (s) => (s.switches.dose || s.switches.purge || s.values.busy === 1 ? 'Pumping' : 'Idle'),
 };
 
-function checkV(rateMlMin: number, ml: number): number {
+/** The syringe size from the settings; refuses (throws) while it is not set. */
+function syringe(set: Record<string, number>): number {
+  const ml = set.syringeMl ?? DEFAULTS.syringeMl;
+  if (!(ml > 0)) throw new Error('Set the syringe size first (Safety → Ports and syringe), as printed on the barrel. The pump cannot tell which syringe is fitted.');
+  return ml;
+}
+
+function checkV(rateMlMin: number, ml: number, what = 'Rate'): number {
   const v = rateToV(rateMlMin, ml);
   if (v < V_MIN || v > V_MAX) {
-    const lo = vToRate(V_MIN, ml);
-    const hi = vToRate(V_MAX, ml);
-    throw new Error(`A ${ml} mL syringe runs at ${tidy(lo)}–${tidy(hi)} mL/min (the pump's 5–6000 increments/s, p. 28)`);
+    throw new Error(`${what}: a ${ml} mL syringe runs at ${tidy(vToRate(V_MIN, ml))}–${tidy(vToRate(V_MAX, ml))} mL/min (the pump's 5–6000 increments/s, p. 28)`);
   }
   return v;
 }

@@ -12,9 +12,10 @@ in that manual; whether our Aiiboom pump does the same is checked on the bench, 
 
 | File | What it shows |
 | --- | --- |
-| [`module.ts`](module.ts) | Readings from `Q ?0 ?6 ?2 ?28`; mL ↔ increments; `formatSetpoint` that sends the rate with every move; `switchCommand` that builds the initialization from the settings |
+| [`module.ts`](module.ts) | Readings from `Q ?0 ?6 ?2 ?28`; mL ↔ increments; `planTransfer` builds a dose or purge as one looped command; `switchCommand` builds the initialization, the dose and the purge from settings and local setpoints; `derive` ends a job when the pump is idle |
 | [`safety.ts`](safety.ts) | Six rules, including one that holds the plumbing (syringe size, flask and waste ports) |
-| [`sim.ts`](sim.ts) | A pump that answers real OEM frames: moves in real time, refuses a move while moving, overload fault |
+| [`sim.ts`](sim.ts) | A pump that answers real OEM frames: moves in real time, loops (`g…G`), pauses (`M`), speed changes inside a job, refuses a move while moving, overload fault |
+| [`../../ui/views/rotaryValve.ts`](../../ui/views/rotaryValve.ts) | The valve picture on the card (`views` in the driver) |
 | [`aiiboom-sp30.test.ts`](aiiboom-sp30.test.ts) | Driver against the simulator; every rule, tripping and not |
 | [`../../core/keyto.ts`](../../core/keyto.ts) | The protocol: frames, checksum, sequence and REPEAT bit, one bus per port |
 
@@ -70,16 +71,37 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 - **A pump that loses its initialization** (power cycle: error 7 while idle, two polls) turns the Drive off on the
   card, logged as stopped on the unit.
 
+## Dose, purge and the card (D68)
+
+| Section | What is there |
+| --- | --- |
+| **Dose** | *Dose* switch · Dosed, Left, Added to flask · *Dose* (mL), *Dose rate*, *Fill rate* (kept by the app, sent with the job) |
+| **Purge** | *Purge* switch · *Purge volume* (mL) |
+| **Syringe** | *Drive* switch (initialize / stop) · In syringe, Flow · *Syringe volume* (manual plunger position) · the safety rules |
+| **Valve** | Valve port · *Valve port* setpoint · the valve picture (tap a port to turn the valve) |
+
+- **Purge** primes the reagent line and the syringe: it draws from the reagent port and pushes to the waste port at the fill
+  rate until the purge volume has gone through, so no air is left. Run it before the first dose of a reagent.
+- **Dose** draws from the reagent port at the fill rate and pushes into the flask port at the dose rate, refilling as
+  often as needed (a 2 mL dose with a 0.5 mL syringe = 4 strokes).
+- Each is **one command string** the pump runs by itself: `B<from>V<fill>A<n>M200B<to>V<push>A0M200` per stroke, full
+  strokes inside `g…G<n>` (p. 30), then a part stroke. The switch turns itself off when the pump is idle again.
+  Switching it off sends `TR`. `G0` would loop forever and is never sent (tested).
+- Both need Drive on (initialized) and an empty syringe, and refuse while another job or move runs.
+- **Syringe size must be entered** (Safety → Ports and syringe): the pump cannot report it. Until then nothing moves
+  and volumes show —. Our bench syringe is 0.5 mL (500 µL), which runs 0.05–60 mL/min.
+- The rate and volume limits are choices for the reaction, not pump settings; set them per reaction.
+
 ## Safety rules
 
 | Rule | Trips when | Default | Turns off |
 | --- | --- | --- | --- |
-| Ports and syringe *(always on)* | waste port = flask port, or a port beyond the valve's count. Holds the syringe size and port numbers the module uses | 5 mL, flask 1, waste 6, 6 ports | drive |
-| Pump error *(always on)* | the pump reports an overload or failure (errors 1, 9, 10, 12): once when it appears; then it waits for an initialization | — | drive |
-| Status reading *(always on, runs while silent)* | no status for 5 s with the drive on (the stop repeats every 5 s until the pump takes it) | 5 s | drive |
-| Max rate into flask | pushing into the flask faster than the limit (the pump's speed, or the rate measured from the plunger + 25 %) | on, 5 mL/min | drive |
-| Volume limit | Added to flask reaches the maximum (Reset sets it back to 0) | off (5 mL) | drive |
-| Dose only while stirring *(with stirrer)* | dosing into the flask while nothing on the page stirs, for N s | 5 s | drive |
+| Ports and syringe *(always on)* | waste or reagent port = flask port, or a port beyond the valve's count. Holds the syringe size and port numbers the module uses; warns while the syringe size is not set | not set, flask 1, reagent 2, waste 6, 6 ports | drive, dose, purge |
+| Pump error *(always on)* | the pump reports an overload or failure (errors 1, 9, 10, 12): once when it appears; then it waits for an initialization | — | drive, dose, purge |
+| Status reading *(always on, runs while silent)* | no status for 5 s with the drive on (the stop repeats every 5 s until the pump takes it) | 5 s | drive, dose, purge |
+| Max rate into flask | pushing into the flask faster than the limit (the pump's speed, or the rate measured from the plunger + 25 %) | on, 5 mL/min | drive, dose, purge |
+| Volume limit | Added to flask reaches the maximum (Reset sets it back to 0) | off (5 mL) | drive, dose, purge |
+| Dose only while stirring *(with stirrer)* | dosing into the flask while nothing on the page stirs, for N s | 5 s | drive, dose, purge |
 
 ## Still to check on the bench
 
