@@ -85,6 +85,9 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
   };
   const shownReadings = d.readings.filter((r) => !r.hidden);
 
+  // Setpoints drawn as rows (a hidden one is set another way, e.g. by tapping a picture), and the action buttons.
+  const cardSetpoints = d.setpoints.filter((sp) => !sp.hidden);
+  const actionEls: Record<string, HTMLElement> = {};
   const spRowFor = (sp: (typeof d.setpoints)[number]) => {
     const input = h('input', {
       type: 'number', inputmode: 'decimal', min: sp.min, max: sp.max, step: sp.step,
@@ -106,12 +109,16 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
         toast((e as Error).message, 'error');
       }
     };
-    input.addEventListener('keydown', (e) => e.key === 'Enter' && apply());
+    // A value the app keeps (local) is taken as soon as it is typed (Enter or leaving the box): nothing is sent,
+    // so there is no Set button. Anything sent to the unit waits for Set or Enter.
+    if (sp.local) input.addEventListener('change', () => input.value.trim() !== '' && Number(input.value) !== dev.snapshot.setpoints[sp.key] && apply());
+    else input.addEventListener('keydown', (e) => e.key === 'Enter' && apply());
+    const btn = (spApplyBtns[sp.key] = h('button', { class: 'sp-apply', onclick: apply, hidden: !!sp.local }, 'Set') as HTMLButtonElement);
     return h(
       'div',
-      { class: 'sp-row' },
+      { class: sp.local ? 'sp-row sp-local' : 'sp-row' },
       h('label', {}, sp.label),
-      h('div', { class: 'sp-input' }, input, h('span', { class: 'unit' }, sp.unit), (spApplyBtns[sp.key] = h('button', { class: 'sp-apply', onclick: apply }, 'Set') as HTMLButtonElement)),
+      h('div', { class: 'sp-input' }, input, h('span', { class: 'unit' }, sp.unit), btn),
       read,
     );
   };
@@ -171,7 +178,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
   const cautionSpecs = d.cautions ?? [];
   const inFn = (k: string) =>
     shownReadings.some((r) => fnOf(r.group) === k) ||
-    d.setpoints.some((sp) => fnOf(sp.group) === k) ||
+    cardSetpoints.some((sp) => fnOf(sp.group) === k) ||
     d.switches.some((sw) => fnOf(sw.group) === k) ||
     rules.some((r) => ruleFn(r) === k) ||
     cautionSpecs.some((c) => fnOf(c.group) === k) ||
@@ -187,8 +194,8 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
     const sws = [
       ...d.switches.filter((sw) => fnOf(sw.group) === f.key).map(switchFor),
       ...(d.actions ?? []).filter((a) => fnOf(a.group) === f.key).map((a) =>
-        h('button', {
-          class: 'action', type: 'button',
+        (actionEls[a.key] = h('button', {
+          class: a.primary ? `action primary-action tone-${a.primary}` : 'action', type: 'button',
           onclick: async () => {
             if (a.confirm && !confirm(a.confirm)) return;
             try {
@@ -198,10 +205,10 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
               toast((e as Error).message, 'error');
             }
           },
-        }, a.label)),
+        }, a.label))),
     ];
     const tiles = shownReadings.filter((r) => fnOf(r.group) === f.key).map(tileFor);
-    const sps = d.setpoints.filter((sp) => fnOf(sp.group) === f.key).map(spRowFor);
+    const sps = cardSetpoints.filter((sp) => fnOf(sp.group) === f.key).map(spRowFor);
     const rb = rulesBlock(app, dev, rules.filter((r) => ruleFn(r) === f.key));
     const cbs = cautionSpecs.filter((c) => fnOf(c.group) === f.key).map((c) => cautionBlock(app, dev, c));
     const vws = (d.views ?? []).filter((v) => fnOf(v.group) === f.key).map((v) => makeView(v.kind, app, dev));
@@ -279,7 +286,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
         clearBtns[r.key].hidden = dev.tares[r.key] === undefined;
       }
     }
-    for (const sp of d.setpoints) {
+    for (const sp of cardSetpoints) {
       const rb = dev.snapshot.setpoints[sp.key];
       const pend = dev.pending[sp.key];
       const readEl = spReadEls[sp.key];
@@ -293,7 +300,8 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
         readEl.dataset.state = tr.state;
       } else if (sp.local) {
         // Kept by the app and sent with the command that uses it: nothing to read back from the unit.
-        readEl.textContent = rb === undefined ? 'Not set yet' : `Set to ${fmt(rb, sp.decimals)} ${sp.unit}`;
+        // The box shows the value; only "not set" needs saying.
+        readEl.textContent = rb === undefined ? 'Not set yet' : '';
         readEl.dataset.state = rb === undefined ? 'unknown' : 'ok';
       } else {
         readEl.textContent = rb === undefined ? 'Device: —' : `Device: ${fmt(rb, sp.decimals)} ${sp.unit} ✓`;
@@ -304,6 +312,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
       const input = spInputs[sp.key];
       if (input.value === '' && document.activeElement !== input && rb !== undefined) input.value = String(rb);
     }
+    for (const a of d.actions ?? []) if (actionEls[a.key]) actionEls[a.key].hidden = a.shownWhen ? !a.shownWhen(dev.snapshot) : false;
     for (const sw of d.switches) {
       const on = dev.snapshot.switches[sw.key];
       swEls[sw.key].setAttribute('aria-checked', String(on));

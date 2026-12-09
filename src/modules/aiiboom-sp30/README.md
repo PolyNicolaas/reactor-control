@@ -83,14 +83,24 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 - **A pump that loses its initialization** (power cycle: error 7 while idle, two polls) turns the Drive off on the
   card, logged as stopped on the unit.
 
-## Dose, purge and the card (D68)
+## Dose, purge and the card (D68, D72)
 
 | Section | What is there |
 | --- | --- |
-| **Dose** | *Dose* switch, *Zero counters* button · Dosed, Left, Added to flask · *Dose* (mL), *Dose rate*, *Fill rate* (kept by the app, sent with the job) |
-| **Purge** | *Purge* switch · Purged, Left (mL pushed out of the waste port since Purge was switched on) · *Purge volume* (mL) |
-| **Syringe** | *Drive* switch (initialize / stop), *Empty to waste* button (`B<waste>M1500V<fill>A0R`) · Speed check, In syringe, Flow · *Syringe volume* (manual plunger position) · the safety rules |
-| **Valve** | Valve port · *Valve port* setpoint · the valve picture (tap a port to turn the valve) |
+| **Dose** | *Dose* switch; *Pause* while it runs, *Resume* while paused; *Zero counters* while it is off · Dosed, Left, Added to flask · *Dose* (mL), *Dose rate*, *Fill rate* (kept by the app, taken as typed, sent with the job) |
+| **Purge** | *Purge* switch; *Pause* / *Resume* · Purged, Left (mL pushed out of the waste port since Purge was switched on) · *Purge volume* (mL) |
+| **Syringe and valve** | *Drive* switch (initialize / stop); *Empty to waste* (`B<waste>M1500V<fill>A0R`) and *Start over*, both hidden while a job runs · In syringe, Flow, Speed check · the valve picture (tap a port to turn the valve; the port number is polled and recorded but has no row) · *Syringe volume* (manual plunger position) · the safety rules |
+
+Buttons appear only when they can be used (`shownWhen` on an action), so the card shows what to do next.
+
+- **Pause** (D72) sends `TR`: the pump stops where it is, the job's switch stays on and the card shows *Paused*.
+  While paused you can turn the valve, move the plunger and empty to waste; a new job cannot start. **Resume**
+  rebuilds the rest from the state now (`resumeCommand`): what is in the syringe goes out of the job's port first
+  (no more than *Left*), then fresh strokes from the reagent port. *Left* errs low (Added to flask errs high), so a
+  resumed dose can come out a little short, never over. Switching the job off ends the pause.
+- **Start over** (D72) sends `TR`, then initializes (empties the syringe to waste), ends any job and pause, and
+  sets Dosed, Added to flask and Purged to 0. Dose, rates and purge volume are kept. Refused while a safety stop
+  locks out the drive (reset that first); a later command the pump refuses as busy is retried for 3 s.
 
 - **Purge** primes the reagent line and the syringe: it draws from the reagent port and pushes to the waste port at the fill
   rate until the purge volume has gone through, so no air is left. Run it before the first dose of a reagent.

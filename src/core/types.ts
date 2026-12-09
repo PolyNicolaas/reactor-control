@@ -58,6 +58,11 @@ export interface SetpointSpec {
    * pump's dose, dose rate and fill rate, sent together when Dose is switched on). Shown as set at once.
    */
   local?: boolean;
+  /**
+   * Not drawn as a row on the card: set some other way (the syringe pump's valve port, set by tapping the valve
+   * picture). Still polled, recorded, and usable from methods and the bench terminal.
+   */
+  hidden?: boolean;
   min: number;
   max: number;
   step: number;
@@ -231,7 +236,7 @@ export interface CautionList {
   cap?: { setting: string; margin: number; label(v: number): string };
 }
 
-export type DeviceStatus = 'Safety stop' | 'Idle' | 'Heating' | 'At temp' | 'Stirring' | 'Pumping' | 'No reply' | 'Disconnected' | 'Connecting';
+export type DeviceStatus = 'Safety stop' | 'Idle' | 'Heating' | 'At temp' | 'Stirring' | 'Pumping' | 'Paused' | 'No reply' | 'Disconnected' | 'Connecting';
 
 export interface DeviceSnapshot {
   values: Record<string, number | undefined>;      // reading key -> value (net, after tare)
@@ -329,14 +334,23 @@ export interface ActionSpec {
   group?: string;
   /** Asked before it runs. */
   confirm?: string;
-  /** The command to send; may throw with a readable reason (then nothing happens). */
-  command?(ctx: SetpointContext): string;
+  /**
+   * The command to send; may throw with a readable reason (then nothing happens). Several commands are sent in
+   * order; a later one the unit refuses (still busy finishing the one before) is retried for up to 3 s.
+   */
+  command?(ctx: SetpointContext): string | string[];
+  /** Shown on the card only while this is true (a Pause button only while a job runs). Default: always. */
+  shownWhen?(s: DeviceSnapshot): boolean;
+  /** Drawn as the card's main button: 'warn' (Pause) or 'go' (Resume). */
+  primary?: 'warn' | 'go';
   /** What changes in the app (after the command, if any, was accepted). */
   apply?(s: DeviceSnapshot): void;
   /** Logged, e.g. "Syringe emptied to waste". */
   logText: string;
   /** Refused while one of these switches is on (a running job). */
   blockedBy?: string[];
+  /** Refused while a safety stop locks out this switch (an action that would move what the stop stopped). */
+  lockedOutWith?: string;
 }
 
 export interface SetpointContext {

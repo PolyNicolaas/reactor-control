@@ -162,6 +162,8 @@ main { padding: 20px; display: grid; gap: 20px; }
 .unit { color: var(--ink-2); min-width: 32px; }
 .sp-read { grid-column: 2; font-size: 13px; color: var(--ink-2); }
 .sp-read[data-state='pending'] { color: var(--warn); font-weight: 600; }
+.sp-read:empty { display: none; }
+.sp-apply[hidden] { display: none; }
 
 .switches { display: grid; gap: 8px; }
 .switch { font-weight: 600; }
@@ -189,6 +191,7 @@ main { padding: 20px; display: grid; gap: 20px; }
 .group .sp-input input { width: 0; flex: 1; min-width: 70px; }
 .group .sp-read { grid-column: 1; }
 .status[data-state='pumping'] { background: color-mix(in srgb, var(--good) 20%, transparent); }
+.status[data-state='paused'] { background: color-mix(in srgb, var(--warn) 22%, transparent); }
 .panel.is-offline .groups { opacity: 0.35; pointer-events: none; }
 
 /* Camera cards */
@@ -641,3 +644,7 @@ main > *, .panels > *, .chart, .lanes, .lane, .lane-plot { min-width: 0; }
 .caution table { display: block; max-width: 100%; overflow-x: auto; }
 
 .device-panel .fn-switches .action { min-height: 36px; padding: 0 12px; font-size: 13px; font-weight: 600; }
+/* The card's main button for a job in progress (Pause, Resume): as tall as a switch, in the warning colour. */
+.device-panel .fn-switches .action.primary-action { min-height: 40px; padding: 0 18px; font-size: 14px; background: var(--warn); border-color: var(--warn); color: #fff; }
+.device-panel .fn-switches .action.tone-go { background: var(--good); border-color: var(--good); }
+.device-panel .fn-switches .action[hidden] { display: none; }

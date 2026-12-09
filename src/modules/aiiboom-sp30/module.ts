@@ -31,6 +31,11 @@ import { Sp30Sim } from './sim';
 //   the SP30 counts 1–4294967295, p. 29).
 //   If the Pi or the link fails, the pump finishes the job (each move ends by itself); the Status reading
 //   rule keeps sending T until the pump answers.
+// - PAUSE (D72) sends T: the pump stops where it is and the job stays open (its switch stays on), so
+//   manual moves, the valve and Empty to waste work while paused. RESUME builds the rest of the job from what
+//   the pump and the counters show NOW: whatever is in the syringe goes to the job's port first, then
+//   fresh strokes for what is left (Left on the card). Fixes made while paused are therefore taken into account.
+// - START OVER (D72): stop, end any job, zero every counter and initialize again (empties to waste).
 // - Manual moves: Syringe volume = absolute plunger position in mL ("A", p. 24), at the fill rate when
 //   drawing in and the dose rate when pushing out; Valve port = "B<n>R", shortest path (p. 28). The pump
 //   refuses a move while it moves (error 15): the card shows the refusal.
@@ -96,7 +101,7 @@ export function planTransfer(o: { volumeMl: number; syringeMl: number; fillRate:
 /** What every job (dose, purge) needs before it starts. */
 function readyForJob(job: string, { snapshot }: SetpointContext): void {
   if (!snapshot.switches.drive) throw new Error(`Switch Drive on first: the pump must be initialized before a ${job}.`);
-  if (snapshot.switches.dose || snapshot.switches.purge) throw new Error('A dose or purge is already running.');
+  if (snapshot.switches.dose || snapshot.switches.purge) throw new Error(snapshot.values.paused === 1 ? 'A dose or purge is paused: Resume it, or switch it off first.' : 'A dose or purge is already running.');
   if ((snapshot.values.mode ?? 0) !== 0) throw new Error(`The pump is in step mode N${snapshot.values.mode}; switch Drive off and on to initialize it in N0 first.`);
   if (snapshot.values.busy === 1) throw new Error('The pump is still moving; wait for it to stop.');
   if ((snapshot.values.pos ?? 0) > 1) {
@@ -139,10 +144,10 @@ export const sp30: DeviceDriver = {
   groups: [
     { key: 'dose', label: 'Dose', channel: true },
     { key: 'purge', label: 'Purge' },
-    { key: 'plunger', label: 'Syringe' },
-    { key: 'valve', label: 'Valve' },
+    // One section for the hardware: the valve picture (with the syringe), the drive and the manual moves (D72).
+    { key: 'plunger', label: 'Syringe and valve' },
   ],
-  views: [{ kind: 'rotaryValve', group: 'valve' }],
+  views: [{ kind: 'rotaryValve', group: 'plunger' }],
   // Every reply is "S<status> <data>". A query's number is its data; Q has no data, so it is the status byte.
   parse: (reply) => {
     const r = parseReplyText(reply);
@@ -159,10 +164,10 @@ export const sp30: DeviceDriver = {
     { key: 'purged', label: 'Purged', unit: 'mL', decimals: 3, group: 'purge' },
     { key: 'purgeLeft', label: 'Left', unit: 'mL', decimals: 3, group: 'purge' },
     { key: 'toWaste', label: 'Sent to waste', unit: 'mL', decimals: 3, hidden: true, group: 'purge' },
-    // Measured plunger speed ÷ the speed set (×1.00 = the rate scale is right). Median of clean polls.
-    { key: 'speedRatio', label: 'Speed check', unit: '× set', decimals: 2, group: 'plunger' },
     { key: 'volume', label: 'In syringe', unit: 'mL', chart: true, decimals: 3, group: 'plunger' },
     { key: 'flow', label: 'Flow', unit: 'mL/min', chart: true, decimals: 3, group: 'plunger' },
+    // Measured plunger speed ÷ the speed set (×1.00 = the rate scale is right). Median of clean polls.
+    { key: 'speedRatio', label: 'Speed check', unit: '× set', decimals: 2, group: 'plunger' },
     // Status byte (p. 31–32): 96 idle, 64 busy, low 4 bits an error code. Every poll.
     { key: 'status', label: 'Status byte', unit: 'code', cmd: 'Q', hidden: true, group: 'plunger' },
     { key: 'busy', label: 'Moving', unit: '0/1', hidden: true, group: 'plunger' },
@@ -177,8 +182,11 @@ export const sp30: DeviceDriver = {
     { key: 'running', label: 'Dosing into flask', unit: '0/1', hidden: true, group: 'dose' },
     { key: 'capacity', label: 'Syringe size', unit: 'mL', hidden: true, group: 'plunger' },
     { key: 'rateMax', label: 'Fastest rate', unit: 'mL/min', hidden: true, group: 'plunger' },
-    { key: 'port', label: 'Valve port', unit: '', cmd: '?6', decimals: 0, group: 'valve' },
-    { key: 'portCount', label: 'Ports', unit: '', hidden: true, group: 'valve' },
+    // The valve picture shows the port; the number is still polled and recorded.
+    { key: 'port', label: 'Valve port', unit: '', cmd: '?6', decimals: 0, hidden: true, group: 'plunger' },
+    { key: 'portCount', label: 'Ports', unit: '', hidden: true, group: 'plunger' },
+    // 1 while a dose or purge is paused (Pause, D72).
+    { key: 'paused', label: 'Paused', unit: '0/1', hidden: true, group: 'dose' },
   ],
   setpoints: [
     { key: 'dose', label: 'Dose', unit: 'mL', cmd: 'dose', local: true, min: 0.001, max: 1000, step: 0.001, decimals: 3, tolerance: 0, group: 'dose' },
@@ -193,8 +201,9 @@ export const sp30: DeviceDriver = {
       band: 0.002, graceS: 3,
     },
     {
-      key: 'port', label: 'Valve port', unit: '', cmd: 'B', readCmd: '?6',
-      min: 1, max: 12, step: 1, decimals: 0, tolerance: 0, maxKey: 'portCount', group: 'valve',
+      // Set by tapping a port on the valve picture (no row on the card).
+      key: 'port', label: 'Valve port', unit: '', cmd: 'B', readCmd: '?6', hidden: true,
+      min: 1, max: 12, step: 1, decimals: 0, tolerance: 0, maxKey: 'portCount', group: 'plunger',
     },
   ],
   switches: [
@@ -216,10 +225,12 @@ export const sp30: DeviceDriver = {
   actions: [
     {
       // Push the syringe out to waste at the fill rate (or dose rate), leaving it empty for a dose or purge.
-      key: 'empty', label: 'Empty to waste', group: 'plunger', blockedBy: ['dose', 'purge'],
+      key: 'empty', label: 'Empty to waste', group: 'plunger',
+      shownWhen: (s) => !jobRunning(s),
       confirm: 'Push everything in the syringe out of the waste port (Safety → Ports and syringe; default port 6)? Make sure that port goes to waste.',
       logText: 'Syringe emptied to waste',
       command: ({ set, intended, snapshot }) => {
+        if (jobRunning(snapshot)) throw new Error('A dose or purge is running: Pause it first.');
         if (!snapshot.switches.drive) throw new Error('Switch Drive on first (initializing also empties the syringe to waste).');
         if (snapshot.values.busy === 1) throw new Error('The pump is still moving; wait for it to stop.');
         const ml = syringe(set);
@@ -233,11 +244,67 @@ export const sp30: DeviceDriver = {
     {
       // The app's own counters; nothing is sent to the pump.
       key: 'zero', label: 'Zero counters', group: 'dose', blockedBy: ['dose'],
+      shownWhen: (s) => !s.switches.dose,
       logText: 'Dosed and Added to flask set to 0',
       apply: (s) => {
         s.values.dispensed = 0;
         s.values.doseDone = 0;
         s.values.doseLeft = s.setpoints.dose;
+      },
+    },
+    ...JOBS.flatMap((job) => [
+      {
+        key: `pause_${job}`, label: 'Pause', group: job, primary: 'warn' as const,
+        shownWhen: (s: DeviceSnapshot) => !!s.switches[job] && s.values.paused !== 1,
+        logText: `${job === 'dose' ? 'Dose' : 'Purge'} paused`,
+        // T stops the plunger where it is (a valve turn finishes first, p. 31). The job stays open.
+        command: () => 'TR',
+        apply: (s: DeviceSnapshot) => { s.values.paused = 1; },
+      },
+      {
+        key: `resume_${job}`, label: 'Resume', group: job, primary: 'go' as const,
+        shownWhen: (s: DeviceSnapshot) => !!s.switches[job] && s.values.paused === 1,
+        confirm: `Resume the ${job}? Whatever is in the syringe now goes out of the ${job === 'dose' ? 'FLASK' : 'waste'} port first, then the pump refills from the reagent port for the rest (Left).`,
+        logText: `${job === 'dose' ? 'Dose' : 'Purge'} resumed`,
+        command: (ctx: SetpointContext) => resumeCommand(job, ctx),
+        apply: (s: DeviceSnapshot) => {
+          s.values.paused = 0;
+          const m = memory.get(s);
+          if (m) {
+            m.seenBusy = false;
+            m.jobPolls = 0;
+          }
+        },
+      },
+    ]),
+    {
+      // After a stop or a mess: back to a known state in one go.
+      key: 'startOver', label: 'Start over', group: 'plunger', lockedOutWith: 'drive',
+      shownWhen: (s) => !jobRunning(s),
+      confirm: 'Start over? This stops the pump, ends any dose or purge, sets Dosed, Added to flask and Purged to 0, and initializes the pump again: EVERYTHING in the syringe goes out of the waste port (Safety → Ports and syringe; default port 6). Your dose, rates and purge volume are kept.',
+      logText: 'Started over: pump stopped, counters zeroed, initializing',
+      command: ({ set }) => {
+        syringe(set);
+        return ['TR', initCommand(set)];
+      },
+      apply: (s) => {
+        s.switches.dose = false;
+        s.switches.purge = false;
+        s.switches.drive = true;
+        s.values.paused = 0;
+        s.values.dispensed = 0;
+        s.values.toWaste = 0;
+        s.values.doseDone = 0;
+        s.values.purged = 0;
+        s.values.doseLeft = s.setpoints.dose;
+        s.values.purgeLeft = s.setpoints.purgeMl;
+        const m = memory.get(s);
+        if (m) {
+          m.job = undefined;
+          m.doseStart = undefined;
+          m.purgeStart = undefined;
+          m.pushedOn = undefined;
+        }
       },
     },
   ],
@@ -246,13 +313,7 @@ export const sp30: DeviceDriver = {
     const { set, intended } = ctx;
     const ml = syringe(set);
     const reagent = set.reagentPort ?? DEFAULTS.reagentPort;
-    if (sw.key === 'drive') {
-      // Initialization force by syringe size (p. 23): full for ≥ 1 mL, half for 250–500 µL, a third below.
-      const force = ml >= 1 ? 0 : ml >= 0.25 ? 1 : 2;
-      // Z<force>,<input port>,<output port> (p. 18, p. 23): input left at port 1, output = the waste port,
-      // where the syringe is emptied. THEN N0 (3000 increments per stroke, p. 22): the SP30 refuses N before Z.
-      return `Z${force},0,${set.wastePort ?? DEFAULTS.wastePort}N0R`;
-    }
+    if (sw.key === 'drive') return initCommand(set);
     if (sw.key === 'purge') {
       readyForJob('purge', ctx);
       const vol = intended.purgeMl;
@@ -274,7 +335,7 @@ export const sp30: DeviceDriver = {
     }).cmd;
   },
   formatSetpoint: (sp, v, { set, intended, snapshot }) => {
-    if (snapshot.switches.dose || snapshot.switches.purge) throw new Error('A dose or purge is running: switch it off first.');
+    if (jobRunning(snapshot)) throw new Error('A dose or purge is running: Pause it (or switch it off) first.');
     if (sp.key === 'port') return `B${v}R`;
     const ml = syringe(set);
     if ((snapshot.values.mode ?? 0) !== 0) throw new Error(`The pump is in step mode N${snapshot.values.mode}; switch Drive off and on to initialize it in N0 first.`);
@@ -371,11 +432,13 @@ export const sp30: DeviceDriver = {
       m.jobPolls++;
       if (s.values.busy === 1) m.seenBusy = true;
       if (!s.switches[m.job]) m.job = undefined;
-      else if (s.values.busy === 0 && !s.values.error && (m.seenBusy || m.jobPolls >= 3)) {
+      else if (s.values.paused !== 1 && s.values.busy === 0 && !s.values.error && (m.seenBusy || m.jobPolls >= 3)) {
         s.switches[m.job] = false;
         m.job = undefined;
       }
     }
+    // A pause ends with its job (switched off, Stop all, a safety stop).
+    if (!JOBS.some((j) => s.switches[j])) s.values.paused = 0;
     // Dose progress: since the last Dose was switched on (stays shown after it ends). Zero counters can
     // take Added to flask below where the dose started: the dose then counts from there.
     if (m.doseStart !== undefined && s.values.dispensed < m.doseStart) m.doseStart = s.values.dispensed;
@@ -393,8 +456,60 @@ export const sp30: DeviceDriver = {
   },
   safety: sp30Safety,
   simulate: () => new Sp30Sim().transport,
-  status: (s) => (s.switches.dose || s.switches.purge || s.values.busy === 1 ? 'Pumping' : 'Idle'),
+  status: (s) => (jobRunning(s) || s.values.busy === 1 ? 'Pumping' : s.values.paused === 1 ? 'Paused' : 'Idle'),
 };
+
+/** A dose or purge is on and not paused. */
+function jobRunning(s: DeviceSnapshot): boolean {
+  return !!(s.switches.dose || s.switches.purge) && s.values.paused !== 1;
+}
+
+/**
+ * Initialize: Z<force>,<input port>,<output port> (p. 18, p. 23): input left at port 1, output = the waste port,
+ * where the syringe is emptied. THEN N0 (3000 increments per stroke, p. 22): the SP30 refuses N before Z.
+ * Force by syringe size (p. 23): full for ≥ 1 mL, half for 250–500 µL, a third below.
+ */
+function initCommand(set: Record<string, number>): string {
+  const ml = syringe(set);
+  const force = ml >= 1 ? 0 : ml >= 0.25 ? 1 : 2;
+  return `Z${force},0,${set.wastePort ?? DEFAULTS.wastePort}N0R`;
+}
+
+/**
+ * The rest of a paused job, from the pump's state now: push what is in the syringe out of the job's port (only
+ * as much as is left), then fresh strokes for the remainder. Left errs low (Added to flask errs high), so a
+ * resumed dose never adds more than was asked.
+ */
+export function resumeCommand(job: 'dose' | 'purge', { set, intended, snapshot }: SetpointContext): string {
+  const ml = syringe(set);
+  const v = snapshot.values;
+  if (!snapshot.switches.drive) throw new Error('Switch Drive on first: the pump must be initialized to resume.');
+  if (v.busy === 1) throw new Error('The pump is still moving; wait for it to stop.');
+  if (v.error) throw new Error(`The pump reports error ${v.error}: fix it (Start over initializes the pump) before resuming.`);
+  const left = (job === 'dose' ? v.doseLeft : v.purgeLeft) ?? 0;
+  const pos = v.pos ?? 0;
+  const to = job === 'dose' ? (set.flaskPort ?? DEFAULTS.flaskPort) : (set.wastePort ?? DEFAULTS.wastePort);
+  const fill = job === 'dose' ? (intended.fillRate ?? intended.doseRate) : intended.fillRate;
+  const push = job === 'dose' ? intended.doseRate : intended.fillRate;
+  if (fill === undefined || push === undefined) throw new Error('Set the rates first.');
+  const leftInc = toInc(left, ml);
+  if (leftInc < 1) throw new Error(`Nothing left to ${job}: switch ${job === 'dose' ? 'Dose' : 'Purge'} off.`);
+  let cmd = '';
+  let rest = left;
+  if (pos > 0) {
+    const n = Math.min(pos, leftInc);
+    cmd += `B${to}V${checkV(push, ml, job === 'dose' ? 'Dose rate' : 'Fill rate')}A${pos - n}M${SETTLE_MS}`;
+    rest = Math.max(0, left - toMl(n, ml));
+  }
+  if (toInc(rest, ml) >= 1 && pos - Math.min(pos, leftInc) === 0) {
+    const plan = planTransfer({
+      what: job === 'dose' ? 'The rest of the dose' : 'The rest of the purge', volumeMl: rest, syringeMl: ml,
+      fillRate: fill, pushRate: push, fromPort: set.reagentPort ?? DEFAULTS.reagentPort, toPort: to,
+    });
+    return cmd + plan.cmd;
+  }
+  return cmd + 'R';
+}
 
 /** The syringe size from the settings; refuses (throws) while it is not set. */
 function syringe(set: Record<string, number>): number {
