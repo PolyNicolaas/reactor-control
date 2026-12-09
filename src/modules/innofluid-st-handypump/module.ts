@@ -45,7 +45,8 @@ export const handyPump: DeviceDriver = {
   // Modbus units have no name; any number back from R1001 means a pump answers at this address.
   identify: (reply) => /^\d+(\.\d+)?$/.test(reply.trim()),
   provides: ['pump', 'dosing'],
-  groups: [{ key: 'ch1', label: 'Pump', channel: true }],
+  // Runs at a speed in rpm, not a flow: programs set its speed and switch it on; no "dose" (mL/rev is a calibration).
+  groups: [{ key: 'ch1', label: 'Pump', channel: true, kind: 'pump-channel' }],
   readings: [
     { key: 'flow', label: 'Flow', unit: 'mL/min', chart: true, primary: true, decimals: 3, group: 'ch1' },
     { key: 'speed', label: 'Speed', unit: 'rpm', decimals: 1, group: 'ch1' },

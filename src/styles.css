@@ -652,3 +652,57 @@ main > *, .panels > *, .chart, .lanes, .lane, .lane-plot { min-width: 0; }
 .device-panel .fn-switches .action.primary-action { min-height: 40px; padding: 0 18px; font-size: 14px; background: var(--warn); border-color: var(--warn); color: #fff; }
 .device-panel .fn-switches .action.tone-go { background: var(--good); border-color: var(--good); }
 .device-panel .fn-switches .action[hidden] { display: none; }
+
+/* ---------- Program card (D74) ---------- */
+.program-card > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; list-style: none; }
+.program-card > summary::-webkit-details-marker { display: none; }
+.program-card > summary h2 { margin: 0; }
+.program-card h3 { font-size: 14px; margin: 16px 0 6px; }
+.program-card .hint { color: var(--ink-2); font-size: 13px; font-weight: 400; }
+.prog-state:empty { display: none; }
+.prog-state { font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: var(--tint); }
+.prog-state[data-state='running'] { background: color-mix(in srgb, var(--good) 22%, transparent); }
+.prog-state[data-state='held'] { background: color-mix(in srgb, var(--warn) 25%, transparent); }
+.prog-state[data-state='stopped'] { background: color-mix(in srgb, var(--bad) 18%, transparent); }
+.prog-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 10px; }
+.prog-name-label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; flex: 1 1 220px; min-width: 0; }
+.prog-name { width: 100%; font-weight: 700; }
+.prog-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.prog-tools button, .prog-tools select, .prog-row-tools button { min-height: 40px; }
+.prog-tools select { max-width: 240px; }
+.prog-scroll { overflow-x: auto; max-width: 100%; }
+.prog-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.prog-table th { text-align: left; font-size: 12px; color: var(--ink-2); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.prog-table td { padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+.prog-table .sub { font-size: 12px; color: var(--ink-2); }
+.prog-table select { min-height: 36px; max-width: 280px; }
+.prog-table .icon { min-width: 32px; min-height: 32px; font-size: 14px; }
+.prog-steps-table tbody tr { cursor: pointer; }
+.prog-steps-table tbody tr:hover { background: var(--tint); }
+.prog-steps-table td.num { font-variant-numeric: tabular-nums; color: var(--ink-2); width: 2em; }
+.prog-steps-table td.keep { color: var(--ink-2); }
+.prog-steps-table td.tools { white-space: nowrap; text-align: right; }
+.prog-steps-table tr.now { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 4px 0 0 var(--accent); }
+.prog-steps-table tr.done { opacity: 0.55; }
+.prog-check { font-size: 13px; }
+.program-card .good { color: var(--good); }
+.program-card .warn { color: var(--warn); }
+.program-card .bad { color: var(--bad); }
+.prog-row-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.prog-run { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.prog-status { flex: 1 1 100%; }
+.prog-prompt { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 10px; align-items: end; padding: 12px; border-radius: 10px; background: color-mix(in srgb, #7c4dcc 14%, var(--card)); }
+.prog-prompt strong { flex: 1 1 100%; }
+.program-card button.hold { background: var(--warn); border-color: var(--warn); }
+.program-card button.go { background: var(--good); border-color: var(--good); }
+.program-card button.danger { color: var(--bad); border-color: var(--bad); }
+label.inline { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.prog-step-form { max-height: 75vh; overflow: auto; }
+.prog-role-ed { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 12px; display: grid; gap: 8px; }
+.prog-role-ed legend { font-weight: 700; padding: 0 4px; }
+.prog-role-ed .sub { font-weight: 400; color: var(--ink-2); font-size: 13px; }
+.prog-role-body { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.prog-role-body input[type='number'] { width: 120px; }
+.prog-role-body .sub { flex: 1 1 100%; margin: 0; }
+.program-card > summary h2::before { content: '▸ '; color: var(--ink-2); }
+.program-card[open] > summary h2::before { content: '▾ '; }

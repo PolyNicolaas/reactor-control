@@ -142,10 +142,11 @@ export const sp30: DeviceDriver = {
   identify: (reply) => /^S\d+ \S+/.test(reply.trim()),
   provides: ['pump', 'dosing', 'syringe-pump'],
   groups: [
-    { key: 'dose', label: 'Dose', channel: true },
-    { key: 'purge', label: 'Purge' },
+    // Programs (D74): one role for the whole pump; it doses by itself (Dose switch ends when the dose is in).
+    { key: 'dose', label: 'Dose', channel: true, kind: 'syringe-pump', dose: { volume: 'dose', rate: 'doseRate', switch: 'dose' } },
+    { key: 'purge', label: 'Purge', partOf: 'dose' },
     // One section for the hardware: the valve picture (with the syringe), the drive and the manual moves (D72).
-    { key: 'plunger', label: 'Syringe and valve' },
+    { key: 'plunger', label: 'Syringe and valve', partOf: 'dose' },
   ],
   views: [{ kind: 'rotaryValve', group: 'plunger' }],
   // Every reply is "S<status> <data>". A query's number is its data; Q has no data, so it is the status byte.
@@ -202,7 +203,8 @@ export const sp30: DeviceDriver = {
     },
     {
       // Set by tapping a port on the valve picture (no row on the card).
-      key: 'port', label: 'Valve port', unit: '', cmd: 'B', readCmd: '?6', hidden: true,
+      // Turned by jobs and by initializing too: a change read back is not a person's change (movesByItself).
+      key: 'port', label: 'Valve port', unit: '', cmd: 'B', readCmd: '?6', hidden: true, movesByItself: true,
       min: 1, max: 12, step: 1, decimals: 0, tolerance: 0, maxKey: 'portCount', group: 'plunger',
     },
   ],
@@ -254,7 +256,7 @@ export const sp30: DeviceDriver = {
     },
     ...JOBS.flatMap((job) => [
       {
-        key: `pause_${job}`, label: 'Pause', group: job, primary: 'warn' as const,
+        key: `pause_${job}`, label: 'Pause', group: job, primary: 'warn' as const, pauses: job,
         shownWhen: (s: DeviceSnapshot) => !!s.switches[job] && s.values.paused !== 1,
         logText: `${job === 'dose' ? 'Dose' : 'Purge'} paused`,
         // T stops the plunger where it is (a valve turn finishes first, p. 31). The job stays open.
@@ -262,7 +264,7 @@ export const sp30: DeviceDriver = {
         apply: (s: DeviceSnapshot) => { s.values.paused = 1; },
       },
       {
-        key: `resume_${job}`, label: 'Resume', group: job, primary: 'go' as const,
+        key: `resume_${job}`, label: 'Resume', group: job, primary: 'go' as const, resumes: job,
         shownWhen: (s: DeviceSnapshot) => !!s.switches[job] && s.values.paused === 1,
         confirm: `Resume the ${job}? Whatever is in the syringe now goes out of the ${job === 'dose' ? 'FLASK' : 'waste'} port first, then the pump refills from the reagent port for the rest (Left).`,
         logText: `${job === 'dose' ? 'Dose' : 'Purge'} resumed`,

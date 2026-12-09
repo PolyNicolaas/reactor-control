@@ -22,9 +22,9 @@ export const retControlVisc: DeviceDriver = {
 
   // Functions: the card is drawn as one section per function, and methods address them.
   groups: [
-    { key: 'heating', label: 'Heating' },
-    { key: 'stirring', label: 'Stirring' },
-    { key: 'weighing', label: 'Weighing' },
+    { key: 'heating', label: 'Heating', kind: 'hotplate' },
+    { key: 'stirring', label: 'Stirring', kind: 'magnetic-stirrer' },
+    { key: 'weighing', label: 'Weighing', kind: 'balance' },
   ],
 
   // 2. Connection

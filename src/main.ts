@@ -11,6 +11,7 @@ import { getDriver } from './modules';
 import type { CameraModule } from './camera/camera';
 import { cameraPanel, openAddCamera } from './ui/cameraPanel';
 import { mediaCsv, mediaZip } from './ui/mediaExport';
+import { programPanel } from './ui/programPanel';
 
 const app = new App();
 
@@ -26,6 +27,7 @@ const recBtn = h('button', { class: 'rec', onclick: () => newRecording() }, 'New
 const noteInput = h('input', { type: 'text', placeholder: 'Add a note, e.g. "added reagent B"', 'aria-label': 'Note' }) as HTMLInputElement;
 const panels = h('div', { class: 'panels' });
 const chartHost = h('div', { class: 'chart' });
+const program = programPanel(app);
 const logList = h('ol', { class: 'log' });
 
 document.getElementById('app')!.replaceChildren(
@@ -43,6 +45,7 @@ document.getElementById('app')!.replaceChildren(
     {},
     // Controls first: one card per unit, each grouped by function. The chart follows and can be folded.
     h('section', { class: 'devices' }, h('div', { class: 'section-head' }, h('h2', {}, 'Devices'), h('span', { class: 'hint' }, 'Drag ⠿ to reorder; the chart lanes follow.')), panels),
+    program.el,
     h(
       'details',
       { class: 'card chart-card', open: true },

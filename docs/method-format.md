@@ -1,6 +1,6 @@
 # Reaction methods — design proposal
 
-Status: **design decided, not built** (last reviewed 2026-10-27). The editor and run behaviour were chosen and tested in a prototype (board D on the *Method editor concepts* canvas; DESIGN D50–D56); the file format below follows it (format 0.2, step-based). Nothing is built into the app yet. Decisions, priorities and the build order live in [DESIGN.md](DESIGN.md): the record of what happened comes first and methods are optional (D10); every reaction runs under a reaction ID on a station (D14, D23). Example: [`examples/methods/dropwise-addition.reactor.json`](../examples/methods/dropwise-addition.reactor.json) (0.2); the earlier lane-based draft is kept as [`dropwise-addition.v0.1-lanes.reactor.json`](../examples/methods/dropwise-addition.v0.1-lanes.reactor.json) for reference.
+Status: **first version built** (D74, 2026-12-09: step table, runner, recording → program; curves and live edits not yet). Design last reviewed 2026-10-27. The editor and run behaviour were chosen and tested in a prototype (board D on the *Method editor concepts* canvas; DESIGN D50–D56); the file format below follows it (format 0.2, step-based). Nothing is built into the app yet. Decisions, priorities and the build order live in [DESIGN.md](DESIGN.md): the record of what happened comes first and methods are optional (D10); every reaction runs under a reaction ID on a station (D14, D23). Example: [`examples/methods/dropwise-addition.reactor.json`](../examples/methods/dropwise-addition.reactor.json) (0.2); the earlier lane-based draft is kept as [`dropwise-addition.v0.1-lanes.reactor.json`](../examples/methods/dropwise-addition.v0.1-lanes.reactor.json) for reference.
 
 ## Goals
 
@@ -137,6 +137,44 @@ Waiting steps (reading, person) may add `"timeout": "45 min"` with `"onTimeout":
 is written by splitting a step at that point (D53). Planned additions, documented but not decided
 (D49): ramp by rate (`{ "ramp": 80, "rate": "2 °C/min" }`), closed-loop control, more gates — see
 *Control variables* below.
+
+### What is built (D74, 2026-12-09)
+
+The Program card on the control page (`src/ui/programPanel.ts`), the runner (`src/core/programRunner.ts`) and the
+converter from recordings (`src/core/recordingToProgram.ts`). The file is format 0.2 as above, plus:
+
+| Addition | Meaning |
+| --- | --- |
+| `"on"` | Switch the function's main switch on |
+| `{ "set": { "temp": 60, "speed": 200 } }` | Set these setpoints (any of the unit's), without switching anything |
+| `"on": true` or `"on": "<switch>"`, `"off": …` | Switch on / off (the main switch, or a named one), after the setpoints |
+| `{ "press": "empty" }` | Press a card button (the syringe pump's *Empty to waste*, *Start over*) |
+| `"goOnWhen": "done"` | When the step's jobs are done: a dose is in, a purge ended (`"dose"` still reads) |
+| `"kind"` on each role | A function kind the modules declare: `hotplate`, `magnetic-stirrer`, `overhead-stirrer`, `balance`, `thermometer`, `pump-channel`, `syringe-pump` |
+
+A role is filled by one function; the syringe pump's Purge and Syringe sections are `partOf` its Dose function, so
+one role (`syringe-pump`) uses all of them. Order within a step, per role: setpoints, off, button, dose, on, ramps.
+`needs`, `check` and `limits` are read but not checked yet; the setup check uses the units' own ranges and limits.
+
+Example made from a recording (two clicks on the page, then edited):
+
+```json
+{
+  "format": "reactor-method/0.2",
+  "name": "Warm up and dose",
+  "equipment": {
+    "heater":  { "kind": "hotplate", "prefer": ["retControlVisc"] },
+    "reagent": { "kind": "syringe-pump", "prefer": ["aiiboomSp30"] }
+  },
+  "steps": [
+    { "name": "Heat", "do": { "heater": { "set": 45 } }, "goOnWhen": { "reading": "heater.probe", "atLeast": 44 } },
+    { "name": "Prime", "do": { "reagent": { "set": { "purgeMl": 0.75, "fillRate": 6 }, "on": "purge" } }, "goOnWhen": "done" },
+    { "name": "Dose", "do": { "reagent": { "dose": "1.2 mL", "rate": "1 mL/min" } }, "goOnWhen": "done" },
+    { "name": "React", "goOnWhen": { "time": "30 min" } },
+    { "name": "Off", "do": { "heater": "off" }, "goOnWhen": { "time": "1 s" } }
+  ]
+}
+```
 
 ## Control variables (to decide, 2026-10-26)
 

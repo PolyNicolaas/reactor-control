@@ -63,6 +63,11 @@ export interface SetpointSpec {
    * picture). Still polled, recorded, and usable from methods and the bench terminal.
    */
   hidden?: boolean;
+  /**
+   * The unit changes this itself while it works (the syringe pump's valve turning during a dose): a new value read
+   * back is not "changed on the unit" by a person, so it is neither logged as a change nor put in a program.
+   */
+  movesByItself?: boolean;
   min: number;
   max: number;
   step: number;
@@ -274,6 +279,20 @@ export interface FunctionGroup {
    * put in front of reading labels on the chart and in recordings ("Reagent A flow").
    */
   channel?: boolean;
+  /**
+   * What the function is, for programs (D74): a program's role ("heater", "reagentA") is filled by a function
+   * of this kind on the page. hotplate, magnetic-stirrer, overhead-stirrer, balance, thermometer, pump-channel,
+   * syringe-pump.
+   */
+  kind?: string;
+  /** Part of another function for programs (the syringe pump's Purge and Syringe belong to its Dose role). */
+  partOf?: string;
+  /**
+   * "Dose X mL at Y mL/min" in a program (D74). With `volume`, the unit doses the volume itself and ends the
+   * switch by itself (a `doneText` switch); without it, the app runs the switch at `rate` and stops it when the
+   * `counter` reading has risen by the volume (a program Hold then switches it off and on again).
+   */
+  dose?: { volume?: string; rate: string; switch: string; counter?: string };
 }
 
 export interface DeviceDriver {
@@ -361,6 +380,9 @@ export interface ActionSpec {
   command?(ctx: SetpointContext): string | string[];
   /** Shown on the card only while this is true (a Pause button only while a job runs). Default: always. */
   shownWhen?(s: DeviceSnapshot): boolean;
+  /** A program Hold presses this to pause the job of that switch, and Resume the `resumes` one (D74). */
+  pauses?: string;
+  resumes?: string;
   /** Drawn as the card's main button: 'warn' (Pause) or 'go' (Resume). */
   primary?: 'warn' | 'go';
   /** What changes in the app (after the command, if any, was accepted). */
