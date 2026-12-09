@@ -114,7 +114,9 @@ export class DeviceInstance {
     // Only channel groups (pump channels) prefix labels; "Heating probe" would just be noise.
     const isChannel = this.driver.groups?.find((x) => x.key === spec.group)?.channel;
     const g = isChannel ? this.groupLabel(spec.group) : undefined;
-    return g ? `${g} ${spec.label.toLowerCase()}` : spec.label;
+    // "Dose" + "Dosed" stays "Dosed", not "Dose dosed".
+    if (!g || spec.label.toLowerCase().startsWith(g.toLowerCase())) return spec.label;
+    return `${g} ${spec.label.toLowerCase()}`;
   }
 
   /** Commands the poll loop sends (kept out of the event log). */

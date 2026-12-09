@@ -94,6 +94,9 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
       'aria-label': `${sp.label} setpoint (${sp.unit})`,
     }) as HTMLInputElement;
     spInputs[sp.key] = input;
+    // Typed but not applied yet: keep the person's value; otherwise the box follows the setpoint (a program,
+    // the unit's keypad or Start over may change it).
+    input.addEventListener('input', () => (input.dataset.dirty = '1'));
     const read = h('span', { class: 'sp-read' });
     spReadEls[sp.key] = read;
     const apply = async () => {
@@ -104,6 +107,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
         const current = dev.snapshot.setpoints[sp.key];
         if (sp.unit === '°C' && current !== undefined && value - current > 50 && !confirm(`Raise ${sp.label.toLowerCase()} from ${current} to ${value} ${sp.unit}?`)) return;
         await dev.setSetpoint(sp.key, value);
+        delete input.dataset.dirty;
         app.change(`${dev.label}: ${dev.specLabel(sp).toLowerCase()} set to ${value} ${sp.unit}`);
       } catch (e) {
         toast((e as Error).message, 'error');
@@ -310,7 +314,8 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
       const st = readEl.dataset.state;
       spApplyBtns[sp.key].classList.toggle('attention', st === 'mismatch' || st === 'stuck');
       const input = spInputs[sp.key];
-      if (input.value === '' && document.activeElement !== input && rb !== undefined) input.value = String(rb);
+      const shown = dev.intended[sp.key] ?? rb;
+      if (document.activeElement !== input && !input.dataset.dirty && shown !== undefined && input.value !== String(shown)) input.value = String(shown);
     }
     for (const a of d.actions ?? []) if (actionEls[a.key]) actionEls[a.key].hidden = a.shownWhen ? !a.shownWhen(dev.snapshot) : false;
     for (const sw of d.switches) {

@@ -128,7 +128,9 @@ export class ProgramRunner {
   private ramps: Ramp[] = [];
   private metered: Metered[] = [];
   /** Jobs paused by a hold: [device, action to resume | switch to turn on]. */
-  private paused: { dev: DeviceInstance; resume?: string; switch?: string }[] = [];
+  private paused: { dev: DeviceInstance; resume?: string; switch: string }[] = [];
+  /** The step's roles not yet changed: a hold part way through a step leaves the rest for Resume. */
+  private pending: [string, NonNullable<Step['do']>[string]][] = [];
   private ticking = false;
   private offs: (() => void)[] = [];
 
@@ -193,9 +195,10 @@ export class ProgramRunner {
     try {
       this.elapsed += dt;
       if (this.state === 'held') return;
-      // A unit in the run dropped off: hold.
+      // A unit in the run dropped off, or was removed from the page: hold.
       for (const r of this.roles) {
         const d = this.dev(r);
+        if (this.binding[r] && !d) return void (await this.hold(`the unit for ${r} was removed from the page`));
         if (d && !d.connected) return void (await this.hold(`${d.label} is not connected`));
       }
       this.stepElapsed += dt;
@@ -248,7 +251,17 @@ export class ProgramRunner {
     this.stepElapsed = 0;
     const step = this.program.steps[i];
     this.note(`step ${i + 1}${step.name ? ` "${step.name}"` : ''} started; goes on ${describeGoOn(step.goOnWhen)}`);
-    for (const [role, d] of Object.entries(step.do ?? {})) {
+    this.pending = Object.entries(step.do ?? {});
+    await this.applyPending();
+  }
+
+  /** Change the step's roles one by one; stop at a hold (Resume carries on with the rest). */
+  private async applyPending(): Promise<void> {
+    const i = this.stepIndex;
+    const step = this.program.steps[i];
+    while (this.pending.length) {
+      if (this.state !== 'running' || this.stepIndex !== i) return;
+      const [role, d] = this.pending.shift()!;
       const dev = this.dev(role);
       if (!dev) continue;
       try {
@@ -260,7 +273,7 @@ export class ProgramRunner {
         return;
       }
     }
-    if (this.state === 'running' && this.goOn()) {
+    if (this.state === 'running' && this.stepIndex === i && this.goOn()) {
       // Nothing to wait for (e.g. a step whose jobs ended at once): straight on, without recursion depth issues.
       queueMicrotask(() => void (this.state === 'running' && this.stepIndex === i && this.enter(i + 1)));
     }
@@ -273,6 +286,7 @@ export class ProgramRunner {
     if (a.press) await dev.runAction(a.press, 'program');
     if (a.dose) {
       const spec = mainSpecs(dev.driver, this.binding[role]!.fn).group!.dose!;
+      if (dev.snapshot.switches[spec.switch]) throw new Error(`${spec.switch} is already on: a dose needs it off at the start`);
       await dev.setSetpoint(spec.rate, a.dose.rate, 'program');
       if (spec.volume) {
         await dev.setSetpoint(spec.volume, a.dose.ml, 'program');
@@ -280,7 +294,6 @@ export class ProgramRunner {
         const base = dev.snapshot.values[spec.counter!] ?? 0;
         this.metered.push({ dev, role, switch: spec.switch, counter: spec.counter!, base, ml: a.dose.ml, done: false });
       }
-      if (dev.snapshot.switches[spec.switch]) throw new Error(`${spec.switch} is already on: a dose needs it off at the start`);
       await dev.setSwitch(spec.switch, true, 'program');
     }
     if (a.on && !dev.snapshot.switches[a.on]) await dev.setSwitch(a.on, true, 'program');
@@ -343,7 +356,7 @@ export class ProgramRunner {
         try {
           if (pause && d.snapshot.values.paused !== 1) {
             await d.runAction(pause.key, 'program');
-            this.paused.push({ dev: d, resume: resume?.key });
+            this.paused.push({ dev: d, resume: resume?.key, switch: sw.key });
           } else if (metered) {
             await d.setSwitch(sw.key, false, 'program');
             this.paused.push({ dev: d, switch: sw.key });
@@ -371,6 +384,8 @@ export class ProgramRunner {
         this.note(`could not resume ${p.dev.label}: ${(e as Error).message}`);
       }
     }
+    // The rest of a step a hold interrupted.
+    await this.applyPending();
     this.changed.emit();
   }
 
@@ -378,8 +393,16 @@ export class ProgramRunner {
   async skip(): Promise<void> {
     if (this.state !== 'running' && this.state !== 'held') return;
     this.note(`step ${this.stepIndex + 1} skipped by a person`);
-    // Pumps the skipped step started stay as they are; a held job stays paused until the person acts.
+    // A job a hold paused belongs to the skipped step: end it (else it would stay paused, and block the next dose).
+    for (const p of this.paused) {
+      try {
+        if (p.dev.snapshot.switches[p.switch]) await p.dev.setSwitch(p.switch, false, 'program');
+      } catch (e) {
+        this.note(`could not end ${p.dev.label} ${p.switch}: ${(e as Error).message}`);
+      }
+    }
     this.paused = [];
+    this.pending = [];
     this.state = 'running';
     this.holdReason = undefined;
     await this.enter(this.stepIndex + 1);

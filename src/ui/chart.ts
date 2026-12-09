@@ -57,7 +57,8 @@ function laneSeries(dev: DeviceInstance): LaneSeries[] {
     colorOf[r.key] = CHANNEL_COLORS[i % CHANNEL_COLORS.length];
     out.push({ key: `${dev.id}.${r.key}`, short: dev.specLabel(r), unit: r.unit, color: colorOf[r.key], setpoint: false });
   });
-  for (const sp of dev.driver.setpoints) {
+  // Values the app only keeps (a dose volume, rates) and setpoints with no row are not lines on a chart.
+  for (const sp of dev.driver.setpoints.filter((s) => !s.local && !s.hidden)) {
     out.push({
       key: `${dev.id}.sp.${sp.key}`,
       short: `${dev.specLabel(sp)} setpoint`,
