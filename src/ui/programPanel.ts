@@ -38,6 +38,17 @@ const store = (key: string, v: unknown) => {
   }
 };
 
+/** Function kinds in words. */
+const KIND_TEXT: Record<string, string> = {
+  hotplate: 'Hotplate (heating)',
+  'magnetic-stirrer': 'Stirring (hotplate)',
+  'overhead-stirrer': 'Overhead stirrer',
+  balance: 'Balance',
+  thermometer: 'Temperature probe',
+  'pump-channel': 'Pump',
+  'syringe-pump': 'Syringe pump',
+};
+
 /** Every function kind a module declares, for "Add role". */
 const ALL_KINDS = [...new Set(drivers.flatMap((d) => roleFunctions(d).map((g) => g.kind!)))];
 
@@ -48,6 +59,8 @@ export function programPanel(app: App) {
   let runner: ProgramRunner | undefined;
   let timer: number | undefined;
 
+  /** A role as people read it: its label, else its short name. */
+  const roleName = (role: string) => prog.equipment[role]?.label ?? role;
   const save = () => store(CURRENT_KEY, { program: prog, binding, savedAt: Date.now() } satisfies Saved);
   const running = () => runner?.state === 'running' || runner?.state === 'held';
 
@@ -91,24 +104,32 @@ export function programPanel(app: App) {
   nameIn.addEventListener('change', () => {
     prog.name = nameIn.value.trim() || 'Untitled program';
     save();
+    summaryName.textContent = prog.name;
   });
+  const summaryName = h('span', { class: 'prog-summary-name' });
   const stateChip = h('span', { class: 'prog-state' });
-  const toolbar = h('div', { class: 'prog-tools' });
+  const toolbar = h('details', { class: 'menu prog-menu' });
   const rolesEl = h('div', { class: 'prog-roles' });
   const stepsEl = h('div', { class: 'prog-steps' });
   const runEl = h('div', { class: 'prog-run' });
+  // Folded until someone uses it (remembered); it opens by itself while a program runs.
+  const OPEN_KEY = 'reactor-control.programOpen';
   const el = h(
     'details',
-    { class: 'card program-card', open: true },
-    h('summary', {}, h('h2', {}, 'Program'), stateChip, h('span', { class: 'hint' }, 'Steps for the units on this page: make one, or turn a recording into one, then check and run it.')),
+    { class: 'card program-card', open: load<boolean>(OPEN_KEY) ?? false },
+    h('summary', {}, h('h2', {}, 'Program'), summaryName, stateChip, h('span', { class: 'hint' }, 'Run steps on the units by themselves, or repeat what you did.')),
     h('div', { class: 'prog-head' }, h('label', { class: 'prog-name-label' }, 'Name', nameIn), toolbar),
-    rolesEl,
     stepsEl,
+    rolesEl,
     runEl,
-  );
+  ) as HTMLDetailsElement;
+  el.addEventListener('toggle', () => store(OPEN_KEY, el.open));
 
   function render() {
+    el.hidden = !app.devices.length && !running();
+    if (running()) el.open = true;
     nameIn.value = prog.name;
+    summaryName.textContent = prog.name;
     nameIn.disabled = running();
     renderTools();
     renderRoles();
@@ -129,14 +150,6 @@ export function programPanel(app: App) {
   function renderTools() {
     const lib = load<Saved[]>(LIBRARY_KEY) ?? [];
     const disabled = running();
-    const pick = h('select', { 'aria-label': 'Saved programs', disabled },
-      h('option', { value: '' }, lib.length ? `Saved programs (${lib.length})…` : 'No saved programs'),
-      ...lib.map((s, i) => h('option', { value: String(i) }, `${s.program.name} · ${new Date(s.savedAt).toLocaleDateString()}`)),
-    ) as HTMLSelectElement;
-    pick.addEventListener('change', () => {
-      const s = lib[Number(pick.value)];
-      if (s) setProgram(structuredClone(s.program), s.binding);
-    });
     const fileIn = h('input', { type: 'file', accept: '.json,.reactor.json,application/json', hidden: true }) as HTMLInputElement;
     fileIn.addEventListener('change', async () => {
       const f = fileIn.files?.[0];
@@ -148,22 +161,27 @@ export function programPanel(app: App) {
         toast((e as Error).message, 'error');
       }
     });
-    const btn = (label: string, fn: () => void, extra: Record<string, string | boolean> = {}) => h('button', { type: 'button', onclick: fn, disabled, ...extra }, label);
+    const item = (label: string, fn: () => void, off = disabled) =>
+      h('button', { type: 'button', disabled: off, onclick: () => { toolbar.open = false; fn(); } }, label);
     toolbar.replaceChildren(
-      btn('New', () => confirm('Start a new, empty program? The one shown now is kept only if you saved it.') && setProgram(newProgram())),
-      btn('Open file…', () => fileIn.click()),
+      h('summary', { class: 'prog-menu-btn', 'aria-label': 'Program menu' }, 'Programs ▾'),
+      h('div', { class: 'menu-items' },
+        item('Repeat what I just did (from this recording)', () => fromRecording(app.run)),
+        app.previous ? item('From the previous recording', () => fromRecording(app.previous)) : '',
+        item('New, empty program', () => confirm('Start a new, empty program? The one shown now is kept only if you saved it.') && setProgram(newProgram())),
+        item('Save in this browser', () => {
+          const all = (load<Saved[]>(LIBRARY_KEY) ?? []).filter((s) => s.program.name !== prog.name);
+          all.unshift({ program: prog, binding, savedAt: Date.now() });
+          store(LIBRARY_KEY, all.slice(0, 50));
+          toast(`"${prog.name}" saved. Open it again from Programs ▾.`);
+          renderTools();
+        }),
+        item('Open a file…', () => fileIn.click()),
+        item('Download as a file', () => download(`${prog.name.replace(/[^\w\- ]+/g, '').trim() || 'program'}.reactor.json`, JSON.stringify(prog, null, 2), 'application/json'), false),
+        lib.length ? h('div', { class: 'menu-sep' }, 'Saved in this browser') : '',
+        ...lib.slice(0, 12).map((s) => item(`${s.program.name}`, () => setProgram(structuredClone(s.program), s.binding))),
+      ),
       fileIn,
-      h('button', { type: 'button', onclick: () => download(`${prog.name.replace(/[^\w\- ]+/g, '').trim() || 'program'}.reactor.json`, JSON.stringify(prog, null, 2), 'application/json') }, 'Download file'),
-      btn('Save to list', () => {
-        const all = (load<Saved[]>(LIBRARY_KEY) ?? []).filter((s) => s.program.name !== prog.name);
-        all.unshift({ program: prog, binding, savedAt: Date.now() });
-        store(LIBRARY_KEY, all.slice(0, 50));
-        toast(`"${prog.name}" saved in this browser's list`);
-        renderTools();
-      }),
-      pick,
-      btn('From this recording', () => fromRecording(app.run)),
-      app.previous ? btn('From previous recording', () => fromRecording(app.previous)) : '',
     );
   }
 
@@ -191,9 +209,9 @@ export function programPanel(app: App) {
     const rows = checkSetup(app, prog, binding);
     const disabled = running();
     rolesEl.replaceChildren(
-      h('h3', {}, 'Roles'),
+      h('h3', {}, 'Units it uses'),
       h('table', { class: 'prog-table' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Role'), h('th', {}, 'Kind'), h('th', {}, 'Filled by'), h('th', {}, 'Check'), h('th', {}, ''))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'In the program'), h('th', {}, 'Unit on this page'), h('th', {}, 'Ready?'), h('th', {}, ''))),
         h('tbody', {}, ...rows.map((r) => {
           const sel = h('select', { 'aria-label': `Unit for ${r.role}`, disabled },
             h('option', { value: '' }, r.candidates.length ? 'Choose…' : 'None on the page'),
@@ -205,25 +223,24 @@ export function programPanel(app: App) {
             save();
             render();
           });
-          const status = r.problems.length ? h('span', { class: 'bad' }, `✗ ${r.problems.join(' · ')}`) : r.warnings.length ? h('span', { class: 'warn' }, `⚠ ${r.warnings.join(' · ')}`) : h('span', { class: 'good' }, '✓ ready');
+          const status = r.problems.length ? h('span', { class: 'bad' }, `✗ ${r.problems.join(' · ')}`) : r.warnings.length ? h('span', { class: 'warn' }, `⚠ ${r.warnings.join(' · ')}`) : h('span', { class: 'good' }, '✓ Ready');
           return h('tr', {},
-            h('td', {}, h('strong', {}, r.role), r.label ? h('div', { class: 'sub' }, r.label) : false),
-            h('td', {}, r.kind),
+            h('td', {}, h('strong', {}, roleName(r.role)), r.label ? '' : h('div', { class: 'sub' }, KIND_TEXT[r.kind] ?? r.kind)),
             h('td', {}, sel),
             h('td', { class: 'prog-check' }, status),
             h('td', {}, h('button', { type: 'button', class: 'icon', title: `Remove role ${r.role}`, 'aria-label': `Remove role ${r.role}`, disabled, onclick: () => removeRole(r.role) }, '✕')),
           );
         })),
       ),
-      h('div', { class: 'prog-row-tools' }, h('button', { type: 'button', disabled, onclick: () => addRole() }, '+ Add role')),
+      h('div', { class: 'prog-row-tools' }, h('button', { type: 'button', disabled, onclick: () => addRole() }, '+ Use another unit')),
     );
   }
 
   function addRole() {
     const onPage = [...new Set(app.devices.flatMap((d) => roleFunctions(d.driver).map((g) => g.kind!)))];
-    void openDialog('Add role', (close) => {
+    void openDialog('Use another unit', (close) => {
       const name = h('input', { type: 'text', placeholder: 'e.g. heater, stirrer, reagentA', required: true }) as HTMLInputElement;
-      const kind = h('select', {}, ...[...onPage, ...ALL_KINDS.filter((k) => !onPage.includes(k))].map((k) => h('option', { value: k }, `${k}${onPage.includes(k) ? '' : ' (none on the page)'}`))) as HTMLSelectElement;
+      const kind = h('select', {}, ...[...onPage, ...ALL_KINDS.filter((k) => !onPage.includes(k))].map((k) => h('option', { value: k }, `${KIND_TEXT[k] ?? k}${onPage.includes(k) ? '' : ' (none on the page)'}`))) as HTMLSelectElement;
       const label = h('input', { type: 'text', placeholder: 'optional, e.g. Reagent A (1 M NaOH)' }) as HTMLInputElement;
       return h('form', { class: 'form', onsubmit: (e: Event) => {
         e.preventDefault();
@@ -235,7 +252,7 @@ export function programPanel(app: App) {
         close();
         render();
       } },
-      h('label', {}, 'Role name', name), h('label', {}, 'Kind of unit', kind), h('label', {}, 'Label', label),
+      h('label', {}, 'Kind of unit', kind), h('label', {}, 'Short name used in the steps', name), h('label', {}, 'Label (optional)', label),
       h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Add')));
     });
   }
@@ -265,14 +282,13 @@ export function programPanel(app: App) {
         }
       });
       const secs = plannedSeconds(s, acts);
-      const start = at;
       at += secs ?? 0;
       const now = runner && runner.stepIndex === i && running();
       const done = runner && (runner.stepIndex > i || runner.state === 'finished');
       const tool = (label: string, title: string, fn: () => void, off = false) => h('button', { type: 'button', class: 'icon', title, 'aria-label': `${title} (step ${i + 1})`, disabled: disabled || off, onclick: (e: Event) => { e.stopPropagation(); fn(); } }, label);
       return h('tr', { class: `${now ? 'now' : ''} ${done ? 'done' : ''}`, onclick: () => !disabled && editStep(i), title: disabled ? '' : 'Click to edit this step' },
         h('td', { class: 'num' }, String(i + 1)),
-        h('td', {}, h('strong', {}, s.name || '—'), h('div', { class: 'sub' }, `starts ~${fmtDuration(Math.round(start))}`)),
+        h('td', {}, h('strong', {}, s.name || `Step ${i + 1}`)),
         ...roles.map((r) => h('td', { class: s.do?.[r] === undefined || s.do?.[r] === 'keep' ? 'keep' : '' }, cellText(r, s.do?.[r]))),
         h('td', {}, describeGoOn(s.goOnWhen), secs !== undefined && !(s.goOnWhen && typeof s.goOnWhen === 'object' && 'time' in s.goOnWhen) ? h('div', { class: 'sub' }, `~${fmtDuration(Math.round(secs))}`) : false),
         h('td', { class: 'tools' },
@@ -284,10 +300,10 @@ export function programPanel(app: App) {
       );
     });
     stepsEl.replaceChildren(
-      h('h3', {}, 'Steps', h('span', { class: 'hint' }, ` · planned ~${fmtDuration(Math.round(at))}; waits for a reading or a person not counted`)),
+      h('h3', {}, 'Steps', h('span', { class: 'hint' }, ` · about ${fmtDuration(Math.round(at))} · click a step to change it`)),
       h('div', { class: 'prog-scroll' },
         h('table', { class: 'prog-table prog-steps-table' },
-          h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Step'), ...roles.map((r) => h('th', {}, r)), h('th', {}, 'Goes on'), h('th', {}, ''))),
+          h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Step'), ...roles.map((r) => h('th', {}, roleName(r))), h('th', {}, 'Next step'), h('th', {}, ''))),
           h('tbody', {}, ...rows),
         ),
       ),
@@ -490,6 +506,15 @@ export function programPanel(app: App) {
   }
 
   // ---------- running ----------
+  let promptCache: { step: number; el: HTMLElement } | undefined;
+  let statusClock: HTMLElement | undefined;
+  /** "· 12 s of 5 min · goes on after 5 min" for the running step. */
+  function clockText(): string {
+    const r = runner!;
+    const g = r.step?.goOnWhen;
+    const total = g && typeof g === 'object' && 'time' in g ? parseDuration(g.time) : undefined;
+    return ` · ${fmtDuration(Math.round(r.stepElapsed))}${total ? ` of ${fmtDuration(total)}` : ''} · next step ${describeGoOn(g)}`;
+  }
   function renderRun() {
     const r = runner;
     const rows = checkSetup(app, prog, binding);
@@ -500,32 +525,34 @@ export function programPanel(app: App) {
       const start = h('button', { type: 'button', class: 'primary', disabled: !!problems.length, onclick: () => void startRun() }, r && r.state !== 'ready' ? 'Run again' : 'Start program') as HTMLButtonElement;
       runEl.replaceChildren(
         start,
-        problems.length ? h('span', { class: 'bad' }, `Not ready: ${problems.map((p) => `${p.role}: ${p.problems[0]}`).join(' · ')}`) : h('span', { class: 'hint' }, `${prog.steps.length} steps. Every change it makes is recorded as “program”; the cards stay usable.`),
+        problems.length ? h('span', { class: 'bad' }, `Not ready: ${problems.map((p) => `${roleName(p.role)}: ${p.problems[0]}`).join(' · ')}`) : h('span', { class: 'hint' }, `${prog.steps.length} step${prog.steps.length === 1 ? '' : 's'}. You can Hold or Stop it at any time; the cards above stay usable.`),
         r?.state === 'finished' ? h('span', { class: 'good' }, ' · Last run finished') : r?.state === 'stopped' ? h('span', { class: 'warn' }, ' · Last run stopped') : '',
       );
       return;
     }
     const step = r!.step;
-    const g = step?.goOnWhen;
-    const total = g && typeof g === 'object' && 'time' in g ? parseDuration(g.time) : undefined;
+    statusClock = h('span', {}, clockText());
     const status = h('div', { class: 'prog-status' },
       h('strong', {}, `Step ${r!.stepIndex + 1} of ${prog.steps.length}${step?.name ? ` · ${step.name}` : ''}`),
-      h('span', {}, ` · ${fmtDuration(Math.round(r!.stepElapsed))}${total ? ` of ${fmtDuration(total)}` : ''} · goes on ${describeGoOn(g)}`),
+      statusClock,
       r!.state === 'held' ? h('div', { class: 'warn' }, `Held: ${r!.holdReason ?? ''}`) : false,
     );
     const prompt = r!.prompt;
-    let promptEl: HTMLElement | string = '';
-    if (prompt) {
+    // Built once per step: rebuilding it every second would wipe what the person is typing.
+    if (!prompt) promptCache = undefined;
+    else if (promptCache?.step !== r!.stepIndex) {
       const ins = (prompt.record ?? []).map((k) => ({ k, i: h('input', { type: 'text', 'aria-label': k }) as HTMLInputElement }));
-      promptEl = h('div', { class: 'prog-prompt', role: 'alert' },
+      const promptEl = h('div', { class: 'prog-prompt', role: 'alert' },
         h('strong', {}, prompt.person),
         ...ins.map(({ k, i }) => h('label', { class: 'inline' }, k, i)),
         h('button', { type: 'button', class: 'primary', onclick: () => void r!.confirm(Object.fromEntries(ins.map(({ k, i }) => [k, i.value]))).then(render) }, 'Done, go on'),
       );
+      promptCache = { step: r!.stepIndex, el: promptEl };
     }
+    const promptShown = promptCache?.el ?? '';
     runEl.replaceChildren(
       status,
-      promptEl,
+      promptShown,
       h('div', { class: 'prog-row-tools' },
         r!.state === 'held'
           ? h('button', { type: 'button', class: 'primary go', onclick: () => void r!.resume().then(render) }, 'Resume')
@@ -561,14 +588,15 @@ export function programPanel(app: App) {
     render();
   }
 
-  // Every second while running: the status, the current row; a full redraw when the step or state changes.
+  // Every second while running only the clock text changes (buttons stay put, so a press is never lost);
+  // a full redraw when the step or state changes.
   let lastKey = '';
   function renderLight() {
-    const key = `${runner?.state}/${runner?.stepIndex}/${!!runner?.prompt}`;
+    const key = `${runner?.state}/${runner?.stepIndex}/${!!runner?.prompt}/${runner?.holdReason ?? ''}`;
     if (key !== lastKey) {
       lastKey = key;
       render();
-    } else renderRun();
+    } else if (statusClock && running()) statusClock.textContent = clockText();
   }
 
   app.stoppedAll.on(() => void runner?.stop('stopped by Stop all', true).then(render));

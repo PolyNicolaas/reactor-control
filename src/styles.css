@@ -706,3 +706,12 @@ label.inline { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
 .prog-role-body .sub { flex: 1 1 100%; margin: 0; }
 .program-card > summary h2::before { content: '▸ '; color: var(--ink-2); }
 .program-card[open] > summary h2::before { content: '▾ '; }
+.welcome { margin: 0 0 12px; padding: 14px 16px; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 10%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.welcome p { margin: 0 0 4px; }
+.welcome .hint { margin: 0; }
+.prog-summary-name { font-weight: 600; color: var(--ink-2); }
+.program-card[open] .prog-summary-name { display: none; }
+.prog-menu summary.prog-menu-btn { width: auto; height: var(--tap); padding: 0 16px; font-size: 15px; font-weight: 600; border: 1px solid var(--line); }
+.prog-menu .menu-items { min-width: 300px; }
+.prog-menu .menu-items button { min-height: 40px; }
+.menu-sep { font-size: 12px; color: var(--ink-2); padding: 8px 12px 2px; border-top: 1px solid var(--line); margin-top: 4px; }

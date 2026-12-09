@@ -27,6 +27,13 @@ const recBtn = h('button', { class: 'rec', onclick: () => newRecording() }, 'New
 const noteInput = h('input', { type: 'text', placeholder: 'Add a note, e.g. "added reagent B"', 'aria-label': 'Note' }) as HTMLInputElement;
 const panels = h('div', { class: 'panels' });
 const chartHost = h('div', { class: 'chart' });
+const devHint = h('span', { class: 'hint' }, 'Drag ⠿ to reorder; the chart lanes follow.');
+const welcome = h(
+  'div',
+  { class: 'welcome' },
+  h('p', {}, h('strong', {}, 'Start here: '), 'press ', h('strong', {}, 'Add device'), ' and choose the unit (hotplate, stirrer, pump). Plug it into this computer first.'),
+  h('p', { class: 'hint' }, 'No unit at hand? Tick “Simulated device” to try everything safely. Recording starts by itself once a unit is added.'),
+);
 const program = programPanel(app);
 const logList = h('ol', { class: 'log' });
 
@@ -34,7 +41,7 @@ document.getElementById('app')!.replaceChildren(
   h(
     'header',
     { class: 'topbar' },
-    h('div', { class: 'brand' }, h('strong', {}, 'Reactor Control'), h('span', { class: 'sub' }, 'Lab device control over Web Serial')),
+    h('div', { class: 'brand' }, h('strong', {}, 'Reactor Control'), h('span', { class: 'sub' }, 'Control and record the units on this bench')),
     chips,
     stopBtn,
   ),
@@ -44,12 +51,12 @@ document.getElementById('app')!.replaceChildren(
     'main',
     {},
     // Controls first: one card per unit, each grouped by function. The chart follows and can be folded.
-    h('section', { class: 'devices' }, h('div', { class: 'section-head' }, h('h2', {}, 'Devices'), h('span', { class: 'hint' }, 'Drag ⠿ to reorder; the chart lanes follow.')), panels),
+    h('section', { class: 'devices' }, h('div', { class: 'section-head' }, h('h2', {}, 'Devices'), devHint), welcome, panels),
     program.el,
     h(
       'details',
-      { class: 'card chart-card', open: true },
-      h('summary', {}, h('h2', {}, 'Live chart'), h('span', { class: 'hint' }, 'One lane per device on a shared time axis. Tap a channel to show or hide it; setpoints are dashed and hidden at first.')),
+      { class: 'card chart-card', open: true, id: 'chart-card' },
+      h('summary', {}, h('h2', {}, 'Live chart'), h('span', { class: 'hint' }, 'One lane per unit. Tap a name to show or hide its line.')),
       chartHost,
     ),
   ),
@@ -67,6 +74,7 @@ document.getElementById('app')!.replaceChildren(
 );
 
 const chart = liveChart(app, chartHost);
+const chartCard = document.getElementById('chart-card') as HTMLElement;
 
 // ---------- panels ----------
 const views = new Map<DeviceInstance, ReturnType<typeof devicePanel>>();
@@ -119,6 +127,11 @@ function renderPanels() {
       ),
     );
     panels.replaceChildren(...els);
+    // An empty page says where to start; the chart and the program appear once there is a unit.
+    const none = !app.devices.length && !app.missing.length;
+    welcome.hidden = !none;
+    devHint.hidden = app.devices.length < 2;
+    chartCard.hidden = !app.devices.length;
     chart.rebuild();
   }
   for (const v of views.values()) v.update();

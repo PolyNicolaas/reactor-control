@@ -211,3 +211,79 @@ describe('recording → program → run again', () => {
     await sp.disconnect(false);
   });
 });
+
+// A stand-in unit: what the runner uses of a DeviceInstance, with hooks to make things happen at a set moment.
+import { Emitter } from '../core/emitter';
+import type { ChangeRecord } from '../core/types';
+function fakeDev(id: string, label: string) {
+  const d = {
+    id, label, driver: eurostar60, connected: true,
+    snapshot: { values: {} as Record<string, number>, setpoints: {} as Record<string, number>, switches: {} as Record<string, boolean> },
+    intended: {} as Record<string, number>,
+    tripped$: new Emitter<string>(), acted: new Emitter<ChangeRecord>(),
+    onSet: undefined as undefined | ((k: string, v: number) => void),
+    groupLabel: (k?: string) => k,
+    checkSetpoint: (_k: string, v: number) => v,
+    async setSetpoint(k: string, v: number) { d.snapshot.setpoints[k] = v; d.intended[k] = v; d.onSet?.(k, v); },
+    async setSwitch(k: string, on: boolean) { d.snapshot.switches[k] = on; },
+    async runAction(_k: string) {},
+  };
+  return d;
+}
+
+describe('runner edge cases (bug review 2026-12-09)', () => {
+  const prog: Program = {
+    format: 'reactor-method/0.2', name: 'Two stirrers',
+    equipment: { a: { kind: 'overhead-stirrer' }, b: { kind: 'overhead-stirrer' } },
+    steps: [{ do: { a: { set: 200 }, b: { set: 300 } }, goOnWhen: { time: '10 s' } }, { do: { a: 'off', b: 'off' }, goOnWhen: { time: '1 s' } }],
+  };
+
+  it('a safety stop while a step is being set up stops the rest of the step; Resume finishes it', async () => {
+    const a = fakeDev('A', 'Stirrer A');
+    const b = fakeDev('B', 'Stirrer B');
+    a.onSet = () => a.tripped$.emit('torque too high'); // the stop comes while role a is being set
+    const host = { devices: [a, b] as never[], note: () => {} };
+    const r = new ProgramRunner(host, prog, { a: { deviceId: 'A', fn: 'stirring' }, b: { deviceId: 'B', fn: 'stirring' } });
+    await r.start();
+    await new Promise((res) => setTimeout(res, 0));
+    expect(r.state).toBe('held');
+    expect(b.intended.speed).toBeUndefined(); // b was not started after the safety stop
+    a.onSet = undefined;
+    await r.resume();
+    expect(b.intended.speed).toBe(300);
+    expect(b.snapshot.switches.motor).toBe(true);
+  });
+
+  it('holds when a unit in the run is removed from the page', async () => {
+    const a = fakeDev('A', 'Stirrer A');
+    const b = fakeDev('B', 'Stirrer B');
+    const host = { devices: [a, b] as never[], note: () => {} };
+    const r = new ProgramRunner(host, prog, { a: { deviceId: 'A', fn: 'stirring' }, b: { deviceId: 'B', fn: 'stirring' } });
+    await r.start();
+    host.devices = [a] as never[];
+    await r.tick(1);
+    expect(r.state).toBe('held');
+    expect(r.holdReason).toMatch(/removed from the page/);
+  });
+
+  it('Skip ends a job the hold paused, so it does not stay paused', async () => {
+    const pump = { ...fakeDev('P', 'Syringe'), driver: sp30 };
+    const ran: string[] = [];
+    pump.runAction = async (k: string) => {
+      ran.push(k);
+      if (k === 'pause_dose') pump.snapshot.values.paused = 1;
+    };
+    const p: Program = {
+      format: 'reactor-method/0.2', name: 'Dose', equipment: { r: { kind: 'syringe-pump' } },
+      steps: [{ do: { r: { dose: '1 mL', rate: '1 mL/min' } }, goOnWhen: 'done' }, { goOnWhen: { time: '1 s' } }],
+    };
+    const r = new ProgramRunner({ devices: [pump] as never[], note: () => {} }, p, { r: { deviceId: 'P', fn: 'dose' } });
+    await r.start();
+    expect(pump.snapshot.switches.dose).toBe(true);
+    await r.hold();
+    expect(ran).toEqual(['pause_dose']);
+    await r.skip();
+    expect(pump.snapshot.switches.dose).toBe(false);
+    expect(r.stepIndex).toBe(1);
+  });
+});
