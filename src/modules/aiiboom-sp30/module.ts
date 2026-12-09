@@ -34,8 +34,10 @@ import { Sp30Sim } from './sim';
 // - Manual moves: Syringe volume = absolute plunger position in mL ("A", p. 24), at the fill rate when
 //   drawing in and the dose rate when pushing out; Valve port = "B<n>R", shortest path (p. 28). The pump
 //   refuses a move while it moves (error 15): the card shows the refusal.
-// - Speed: V is in pulses/s, 5–6000 (p. 26), and a full stroke is 12,000 pulses in either step mode (p. 22;
-//   FlowPro bench: 1 mL at 1 mL/min sent as V800 took 15 s). So V = mL/min ÷ 60 × 12000 ÷ syringe mL.
+// - Speed: V, 5–6000 (p. 26). In N0, the mode the app uses, V counts position increments: 3000 per stroke,
+//   V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71: the maker's 12,000 per stroke, D70, was measured in N2 and ran
+//   our pump about 4× too fast). The Speed check reading compares the plunger's measured speed with the set
+//   rate on every move, so a wrong scale shows on the card.
 // - Polled: Q (status, p. 31), ? (plunger position), ?6 (valve port), ?2 (top speed), ?28 (step mode)
 //   (report commands, p. 21). Flow, Added to flask and Dosed are worked out from the plunger position and port.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -54,7 +56,7 @@ const stroke = (s: DeviceSnapshot) => ((s.values.mode ?? 0) === 0 ? STROKE : 240
 /** mL in the syringe ↔ plunger increments, for a syringe of `ml` mL. */
 export const toInc = (volMl: number, ml: number, full = STROKE) => Math.round((volMl / ml) * full);
 export const toMl = (inc: number, ml: number, full = STROKE) => (inc / full) * ml;
-/** mL/min ↔ V pulses per second: a full syringe is PULSES_PER_STROKE pulses. */
+/** mL/min ↔ V per second: a full syringe is PULSES_PER_STROKE (N0). */
 export const rateToV = (mlMin: number, ml: number) => Math.round(((mlMin / 60) * PULSES_PER_STROKE) / ml);
 export const vToRate = (v: number, ml: number) => ((v * ml) / PULSES_PER_STROKE) * 60;
 
@@ -106,8 +108,13 @@ interface Memory {
   pos?: number;
   port?: number;
   lostInit: number;
-  /** The last movement seen was a push on the flask port. */
-  pushed?: boolean;
+  /** Port the last push was seen on (undefined = the last movement was a draw, or none yet). */
+  pushedOn?: number;
+  purgeStart?: number;
+  /** Measured ÷ set speed, last few clean samples. */
+  ratios: number[];
+  speed?: number;
+  lastFlow?: number;
   /** The job running (dose or purge), started at that switch's turning on. */
   job?: 'dose' | 'purge';
   doseStart?: number;
@@ -115,6 +122,8 @@ interface Memory {
   jobPolls: number;
 }
 const memory = new WeakMap<object, Memory>();
+/** How many clean polls the Speed check takes the median of. */
+const RATIO_SAMPLES = 3;
 const JOBS = ['dose', 'purge'] as const;
 
 export const sp30: DeviceDriver = {
@@ -146,6 +155,12 @@ export const sp30: DeviceDriver = {
     { key: 'doseDone', label: 'Dosed', unit: 'mL', chart: true, primary: true, decimals: 3, group: 'dose' },
     { key: 'doseLeft', label: 'Left', unit: 'mL', decimals: 3, group: 'dose' },
     { key: 'dispensed', label: 'Added to flask', unit: 'mL', decimals: 3, group: 'dose' },
+    // Purge progress: mL pushed out of the waste port since Purge was last switched on.
+    { key: 'purged', label: 'Purged', unit: 'mL', decimals: 3, group: 'purge' },
+    { key: 'purgeLeft', label: 'Left', unit: 'mL', decimals: 3, group: 'purge' },
+    { key: 'toWaste', label: 'Sent to waste', unit: 'mL', decimals: 3, hidden: true, group: 'purge' },
+    // Measured plunger speed ÷ the speed set (×1.00 = the rate scale is right). Median of clean polls.
+    { key: 'speedRatio', label: 'Speed check', unit: '× set', decimals: 2, group: 'plunger' },
     { key: 'volume', label: 'In syringe', unit: 'mL', chart: true, decimals: 3, group: 'plunger' },
     { key: 'flow', label: 'Flow', unit: 'mL/min', chart: true, decimals: 3, group: 'plunger' },
     // Status byte (p. 31–32): 96 idle, 64 busy, low 4 bits an error code. Every poll.
@@ -274,7 +289,7 @@ export const sp30: DeviceDriver = {
   },
   stopCommands: ['TR'],
   derive: (s, dt, set) => {
-    const m = memory.get(s) ?? { lostInit: 0, seenBusy: false, jobPolls: 0 };
+    const m = memory.get(s) ?? { lostInit: 0, seenBusy: false, jobPolls: 0, ratios: [] };
     memory.set(s, m);
     // Syringe size not set yet: positions are known, volumes are not (nothing can move until it is set).
     const known = (set.syringeMl ?? 0) > 0;
@@ -295,25 +310,46 @@ export const sp30: DeviceDriver = {
     let flow = 0;
     if (known && pos !== undefined && m.pos !== undefined && dt > 0) flow = ((toMl(m.pos, ml, full) - toMl(pos, ml, full)) / dt) * 60;
     s.values.flow = !known ? undefined : s.values.busy === 0 && Math.abs(flow) < 1e-9 ? 0 : flow;
-    // Added to flask, erring high so the volume limit stops early:
-    // - pushed out while the valve was on the flask port at either end of the poll;
-    // - a refill seen right after the plunger was PUSHING on the flask port: a dose ends every stroke at 0
-    //   before it refills, so the rest of that stroke went in; and if the valve is back on the flask with the
+    // Added to flask (and Sent to waste, the same way), erring high so the volume limit stops early:
+    // - pushed out while the valve was on that port at either end of the poll;
+    // - a refill seen right after the plunger was PUSHING on that port: a job ends every stroke at 0 before it
+    //   refills, so the rest of that stroke went out there; and if the valve is back on that port with the
     //   plunger below the top, the new stroke has already started pushing from a full syringe.
-    //   (Only after a push: drawing back through the flask port is not adding anything.)
+    //   (Only after a push: drawing back through a port is not pushing anything out of it.)
     s.values.dispensed ??= 0;
+    s.values.toWaste ??= 0;
+    const waste = set.wastePort ?? DEFAULTS.wastePort;
     if (known && pos !== undefined && m.pos !== undefined) {
-      if (pos < m.pos && (port === flask || m.port === flask)) {
-        s.values.dispensed += toMl(m.pos - pos, ml, full);
-        m.pushed = true;
+      const add = (target: number, ml_: number) => {
+        if (target === flask) s.values.dispensed! += ml_;
+        else if (target === waste) s.values.toWaste! += ml_;
+      };
+      if (pos < m.pos) {
+        // Pushing: count it on the flask port first (errs high), else on the waste port.
+        const on = port === flask || m.port === flask ? flask : port === waste || m.port === waste ? waste : port ?? m.port;
+        if (on !== undefined) add(on, toMl(m.pos - pos, ml, full));
+        m.pushedOn = on;
       } else if (pos > m.pos) {
-        if (m.pushed && m.port === flask && m.pos > 0) {
-          s.values.dispensed += toMl(m.pos, ml, full);
-          if (port === flask && pos < full) s.values.dispensed += toMl(full - pos, ml, full);
+        if (m.pushedOn !== undefined && m.port === m.pushedOn && m.pos > 0) {
+          add(m.pushedOn, toMl(m.pos, ml, full));
+          if (port === m.pushedOn && pos < full) add(m.pushedOn, toMl(full - pos, ml, full));
         }
-        m.pushed = false;
+        m.pushedOn = undefined;
       }
     }
+    // Speed check: |measured flow| ÷ the rate the pump's own V stands for, on polls where the plunger moved
+    // the whole time at one speed (moving now and last poll, same direction, same V).
+    if (known && pos !== undefined && m.pos !== undefined && s.values.busy === 1 && s.values.speed !== undefined && s.values.speed === m.speed) {
+      const set_ = vToRate(s.values.speed, ml);
+      const lastFlow = m.lastFlow ?? 0;
+      if (Math.abs(flow) > 1e-9 && Math.sign(flow) === Math.sign(lastFlow) && set_ > 0) {
+        m.ratios.push(Math.abs(flow) / set_);
+        if (m.ratios.length > RATIO_SAMPLES) m.ratios.shift();
+        if (m.ratios.length === RATIO_SAMPLES) s.values.speedRatio = [...m.ratios].sort((a, b) => a - b)[1];
+      }
+    }
+    m.lastFlow = flow;
+    m.speed = s.values.speed;
     // Dosing into the flask = the plunger pushing out with the valve on the flask port (judged on movement:
     // an initialization starts wherever the valve was). A missing position or port while busy counts.
     const onFlask = port === flask || (port === undefined && m.port === flask);
@@ -327,6 +363,7 @@ export const sp30: DeviceDriver = {
     if (on && m.job !== on) {
       m.job = on;
       if (on === 'dose') m.doseStart = s.values.dispensed;
+      if (on === 'purge') m.purgeStart = s.values.toWaste;
       m.seenBusy = false;
       m.jobPolls = 0;
     }
@@ -345,6 +382,10 @@ export const sp30: DeviceDriver = {
     s.values.doseDone = m.doseStart === undefined ? 0 : Math.max(0, s.values.dispensed - m.doseStart);
     const target = s.setpoints.dose;
     s.values.doseLeft = target === undefined ? undefined : Math.max(0, target - s.values.doseDone);
+    // Purge progress, the same way: since the last Purge was switched on.
+    s.values.purged = m.purgeStart === undefined ? 0 : Math.max(0, s.values.toWaste - m.purgeStart);
+    const purgeTarget = s.setpoints.purgeMl;
+    s.values.purgeLeft = purgeTarget === undefined ? undefined : Math.max(0, purgeTarget - s.values.purged);
     // Error 7 while idle on two polls = the pump is no longer initialized (power cycle): the drive is off.
     // (Our pump showed no error 7 before its first initialization; bench check.)
     m.lostInit = s.values.error === 7 && s.values.busy === 0 ? m.lostInit + 1 : 0;

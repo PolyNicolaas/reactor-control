@@ -18,25 +18,21 @@ const connect = async () => {
   const dev = new DeviceInstance('sp', sp30, 'Syringe', '#000', sim.transport, 100);
   const sent: string[] = [];
   dev.events.on((e) => e.kind === 'tx' && !dev.isPollCommand(e.text) && sent.push(e.text));
-  // The pump's clock runs 4× fast: N0 moves only V/4 increments per second (12000 pulses per stroke).
-  sim.slave.timeScale = 4;
   await dev.connect();
   dev.setSafetySetting('syringeMl', 5);
   return { dev, sim, slave: sim.slave, sent };
 };
 
-describe('unit conversions (5 mL syringe, N0: 3000 increments per stroke, V in pulses: 12000 per stroke)', () => {
-  it('mL ↔ increments and mL/min ↔ V pulses per second', () => {
+describe('unit conversions (5 mL syringe, N0: 3000 increments per stroke, and V counts the same increments, D71)', () => {
+  it('mL ↔ increments and mL/min ↔ V per second', () => {
     expect(toInc(2.5, 5)).toBe(1500);
-    expect(rateToV(1, 5)).toBe(40);          // 1 mL/min = 40 pulses/s
-    expect(vToRate(1400, 5)).toBeCloseTo(35); // the pump's default speed after initializing
-    // The maker's bench check (FlowPro profile): on a 1 mL syringe, V800 ran a full stroke in 15 s (4 mL/min).
-    expect(vToRate(800, 1)).toBeCloseTo(4);
+    expect(rateToV(1, 5)).toBe(10);          // 1 mL/min = 10 inc/s
+    expect(vToRate(1400, 5)).toBeCloseTo(140); // the pump's default speed after initializing
   });
 });
 
 describe('dose and purge command strings (loops g…G, p. 29)', () => {
-  const base = { syringeMl: 0.5, fillRate: 7.5, pushRate: 1.25, fromPort: 2, toPort: 1 };
+  const base = { syringeMl: 0.5, fillRate: 30, pushRate: 5, fromPort: 2, toPort: 1 };
   it('one part stroke: no loop', () => {
     const p = planTransfer({ ...base, volumeMl: 0.25 });
     expect(p.cmd).toBe('B2V3000A1500M200B1V500A0M200R');
@@ -54,8 +50,8 @@ describe('dose and purge command strings (loops g…G, p. 29)', () => {
     for (const v of [0.001, 0.5, 0.75, 1, 1.5, 10, 500]) expect(planTransfer({ ...base, volumeMl: v }).cmd).not.toMatch(/G0(?!\d)/);
     expect(() => planTransfer({ ...base, volumeMl: 0.00005 })).toThrow(/less than one plunger step/);
     expect(() => planTransfer({ ...base, volumeMl: 1, toPort: 2 })).toThrow(/same port/);
-    expect(() => planTransfer({ ...base, volumeMl: 1, pushRate: 100 })).toThrow(/Dose rate: a 0.5 mL syringe runs at 0.0125–15 mL\/min/);
-    expect(() => planTransfer({ ...base, syringeMl: 0.05, fillRate: 1, pushRate: 0.5, volumeMl: 0.05 * (MAX_LOOPS + 2) })).toThrow(/loops at most/);
+    expect(() => planTransfer({ ...base, volumeMl: 1, pushRate: 100 })).toThrow(/Dose rate: a 0.5 mL syringe runs at 0.05–60 mL\/min/);
+    expect(() => planTransfer({ ...base, syringeMl: 0.05, fillRate: 5, pushRate: 1, volumeMl: 0.05 * (MAX_LOOPS + 2) })).toThrow(/loops at most/);
   });
 });
 
@@ -83,17 +79,21 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
     await expect(dev.setSwitch('purge', true)).rejects.toThrow(/Purge volume/);
     await dev.setSetpoint('purgeMl', 0.75);
-    await dev.setSetpoint('fillRate', 15); // the fastest a 0.5 mL syringe goes: V6000
+    await dev.setSetpoint('fillRate', 60); // the fastest a 0.5 mL syringe goes: V6000
     await dev.setSwitch('purge', true);
     expect(sent.slice(-1)[0]).toBe('B2V6000A3000M200B6V6000A0M200B2V6000A1500M200B6V6000A0M200R');
     expect(await until(() => dev.snapshot.switches.purge === false, 10000)).toBe(true);
     const toPort = (p: number) => slave.pushedOut.filter(([q]) => q === p).reduce((a, [, n]) => a + n, 0);
     expect(toPort(6)).toBe(4500); // 0.75 mL to waste
+    // The Purge section counts it: Purged 0.75 mL, nothing left.
+    await wait(300);
+    expect(dev.snapshot.values.purged).toBeCloseTo(0.75, 2);
+    expect(dev.snapshot.values.purgeLeft).toBeCloseTo(0, 2);
     expect(toPort(1)).toBe(0);
     expect(dev.snapshot.values.dispensed).toBe(0);
-    // Dose 1.2 mL at 7.5 mL/min: two full strokes in a loop and 0.2 mL.
+    // Dose 1.2 mL at 30 mL/min: two full strokes in a loop and 0.2 mL.
     await dev.setSetpoint('dose', 1.2);
-    await dev.setSetpoint('doseRate', 7.5);
+    await dev.setSetpoint('doseRate', 30);
     await dev.setSwitch('dose', true);
     expect(sent.slice(-1)[0]).toBe('gB2V6000A3000M200B1V3000A0M200G2B2V6000A1200M200B1V3000A0M200R');
     expect(await until(() => dev.snapshot.switches.dose === false, 15000)).toBe(true);
@@ -111,17 +111,17 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     dev.setSafetySetting('rateMax', 600);
     await dev.setSwitch('drive', true);
     await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
-    await dev.setSetpoint('fillRate', 150);
+    await dev.setSetpoint('fillRate', 600);
     await dev.setSetpoint('volume', 1);
     await until(() => !slave.busy && slave.pos === 600 && dev.snapshot.values.pos === 600 && dev.snapshot.values.busy === 0);
     await dev.setSetpoint('dose', 2);
-    await dev.setSetpoint('doseRate', 150);
+    await dev.setSetpoint('doseRate', 600);
     await expect(dev.setSwitch('dose', true)).rejects.toThrow(/still holds 1.000 mL/);
     await dev.setSetpoint('port', 6);
     await until(() => !slave.busy && dev.snapshot.values.port === 6 && dev.snapshot.values.busy === 0);
     await dev.setSetpoint('volume', 0);
     await until(() => !slave.busy && slave.pos === 0 && dev.snapshot.values.pos === 0 && dev.snapshot.values.busy === 0);
-    await dev.setSetpoint('doseRate', 1.5);
+    await dev.setSetpoint('doseRate', 6);
     await dev.setSwitch('dose', true);
     await expect(dev.setSwitch('purge', true)).rejects.toThrow(/already running/);
     await expect(dev.setSetpoint('port', 3)).rejects.toThrow(/switch it off first/);
@@ -158,8 +158,8 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await dev.setSwitch('drive', true);
     await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
     await expect(dev.setSetpoint('volume', 1)).rejects.toThrow(/Set a Fill rate/);
-    await dev.setSetpoint('fillRate', 150); // V6000, the pump's fastest, so the test is quick
-    await dev.setSetpoint('doseRate', 150);
+    await dev.setSetpoint('fillRate', 600); // V6000, the pump's fastest, so the test is quick
+    await dev.setSetpoint('doseRate', 600);
     expect(sent.some((c) => /Rate/.test(c))).toBe(false); // rates are kept by the app, not sent alone
     await dev.setSetpoint('port', 2);
     await until(() => !slave.busy);
@@ -168,7 +168,7 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     expect(await until(() => Math.abs((dev.snapshot.values.volume ?? 0) - 2.5) < 1e-9)).toBe(true);
     // The target cannot be read back from the pump: the card shows what was applied, in mL with decimals.
     expect(dev.tracking('volume').text).toBe('Set 2.500 mL · actual 2.500 mL ✓');
-    expect(dev.snapshot.values.pumpRate).toBeCloseTo(150);
+    expect(dev.snapshot.values.pumpRate).toBeCloseTo(600);
     // Nothing went to the flask yet (port 2 is a reservoir here; flask = port 1).
     expect(dev.snapshot.values.dispensed).toBe(0);
     await dev.setSetpoint('port', 1);
@@ -188,8 +188,8 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await dev.setSwitch('drive', true);
     await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
     await expect(dev.runAction('empty')).rejects.toThrow(/Set a Fill rate first/);
-    await dev.setSetpoint('fillRate', 150);
-    await dev.setSetpoint('doseRate', 150);
+    await dev.setSetpoint('fillRate', 600);
+    await dev.setSetpoint('doseRate', 600);
     await dev.setSetpoint('port', 1); // flask
     await until(() => dev.snapshot.values.port === 1 && dev.snapshot.values.busy === 0);
     await dev.setSetpoint('volume', 2);
@@ -211,11 +211,26 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await dev.disconnect(false);
   });
 
+  it('Speed check: about ×1 when the plunger moves at the rate set, about ×4 when the speed scale is 4× off', { timeout: 15000 }, async () => {
+    for (const [factor, rate] of [[1, 60], [4, 30]] as const) {
+      const { dev, slave } = await connect();
+      slave.speedFactor = factor;
+      await dev.setSwitch('drive', true);
+      await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
+      await dev.setSetpoint('fillRate', rate);
+      await dev.setSetpoint('volume', 2);
+      expect(await until(() => !slave.busy && dev.snapshot.values.busy === 0, 6000)).toBe(true);
+      expect(dev.snapshot.values.speedRatio).toBeGreaterThan(factor * 0.8);
+      expect(dev.snapshot.values.speedRatio).toBeLessThan(factor * 1.25);
+      await dev.disconnect(false);
+    }
+  });
+
   it('a move sent while the pump is still moving is refused with the pump\'s reason', async () => {
     const { dev, slave } = await connect();
     await dev.setSwitch('drive', true);
     await until(() => slave.initialized && !slave.busy);
-    await dev.setSetpoint('fillRate', 1.5); // V60: 15 increments/s, 60/s on the 4× clock: slow
+    await dev.setSetpoint('fillRate', 6); // V60: 60 increments/s: slow
     await dev.setSetpoint('volume', 5);
     await wait(3500); // past the 3 s grace: a slow move is "rising", not "stuck"
     expect(dev.tracking('volume').text).toMatch(/^Set 5\.000 mL · actual 0\.\d{3} mL, rising…$/);
@@ -229,7 +244,7 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     const { dev, slave } = await connect();
     await dev.setSwitch('drive', true);
     await until(() => slave.initialized && !slave.busy);
-    await dev.setSetpoint('fillRate', 150);
+    await dev.setSetpoint('fillRate', 600);
     slave.jam();
     await dev.setSetpoint('volume', 4);
     expect(await until(() => !!dev.tripped.pumpError)).toBe(true);
@@ -242,8 +257,8 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     const { dev, slave } = await connect();
     await dev.setSwitch('drive', true);
     await until(() => slave.initialized && !slave.busy);
-    await dev.setSetpoint('fillRate', 150);
-    await dev.setSetpoint('doseRate', 150); // limit is 5 mL/min
+    await dev.setSetpoint('fillRate', 600);
+    await dev.setSetpoint('doseRate', 600); // limit is 5 mL/min
     await dev.setSetpoint('port', 2);
     await until(() => !slave.busy && slave.port === 2);
     await dev.setSetpoint('volume', 2);

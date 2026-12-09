@@ -99,7 +99,7 @@ export const rateLimit: SafetyRule = {
   why: 'Adding reagent faster than planned can make an exothermic reaction run away, and a fast push through narrow tubing builds pressure (Keyto p. 28). This stops the pump while it pushes into the flask faster than the limit, whether the speed came from the card or from the bench terminal.',
   switches: ALL,
   defaultOn: true,
-  settings: [{ key: 'rateMax', label: 'Max rate into flask', unit: 'mL/min', default: 5, min: 0.01, max: 1500, step: 0.01, hint: 'A choice for the reaction, not a pump setting: set it per reaction. The pump itself runs at 0.025 × to 30 × the syringe size per minute (0.0125–15 mL/min for a 0.5 mL syringe). Moves to and from other ports (reagent, waste) are not limited.' }],
+  settings: [{ key: 'rateMax', label: 'Max rate into flask', unit: 'mL/min', default: 5, min: 0.01, max: 1500, step: 0.01, hint: 'A choice for the reaction, not a pump setting: set it per reaction. The pump itself runs at 0.1 × to 120 × the syringe size per minute (0.05–60 mL/min for a 0.5 mL syringe). Moves to and from other ports (reagent, waste) are not limited.' }],
   evaluate({ s, set }) {
     const max = set.rateMax;
     // The pump's own speed now (read back with ?2): while it pushes into the flask, that is the dose speed.
@@ -140,7 +140,7 @@ export const volumeLimit: SafetyRule = {
 /** The Innofluid pumps' rule, stopping this pump's drive. It reads `running` (dosing into the flask). */
 export const dosingNeedsStirring: SafetyRule = { ...noStirring, switches: ALL };
 
-/** The pump's speed range for a syringe (V 5–6000 pulses/s, 12000 per stroke, p. 26), for rule texts. */
+/** The pump's speed range for a syringe (V 5–6000, p. 26; 3000 per stroke in N0, D71), for rule texts. */
 function rangeText(ml: number): string {
   if (!(ml > 0)) return '';
   const lo = (V_MIN * ml * 60) / PULSES_PER_STROKE;
