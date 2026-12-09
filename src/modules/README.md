@@ -202,7 +202,12 @@ trip, or the last statuses. `peer()` makes a fake partner module for `withPeer` 
 - `local: true` on a setpoint — a value the app keeps and sends inside another command (the SP30's dose and rates).
 - `doneText` on a switch — the unit ends it by itself when the job is done (the SP30's Dose, Purge); logged as that text.
 - `actions: [...]` — one-off buttons in a function's header: send one command and/or change the app's values
-  (the SP30's *Empty to waste*, *Zero counters*); `blockedBy` switches refuse them while a job runs.
+  (the SP30's *Empty to waste*, *Zero counters*); `blockedBy` switches refuse them while a job runs. `command` may
+  return several commands (sent in order; a later one refused as busy is retried for 3 s); `shownWhen(s)` shows
+  the button only when it can be used (Pause only while running); `primary: 'warn' | 'go'` draws it as the
+  card's main button; `lockedOutWith: '<switch>'` refuses it while a safety stop locks out that switch.
+- `hidden: true` on a setpoint — no row on the card (set another way, e.g. the SP30's valve port by tapping the
+  picture); still polled, recorded and usable from the terminal.
 - `views: [{ kind, group }]` — a picture on the card in that function's section, drawn by `src/ui/views/` (the SP30's
   rotary valve). Add a new kind there and in `types.ts`.
 - `watchdog` — documented unit watchdog, used once bench-tested.

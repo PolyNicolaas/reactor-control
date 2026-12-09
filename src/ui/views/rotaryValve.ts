@@ -162,7 +162,8 @@ export function rotaryValveView(app: App, dev: DeviceInstance): { el: HTMLElemen
     fillText.textContent = vol === undefined ? '— mL' : `${vol.toFixed(3)} mL`;
     // Words for what the picture shows (also for screen readers).
     const portWord = port === undefined ? 'unknown port' : `port ${port}${roleOf(port) ? ` (${roleName[roleOf(port)].toLowerCase()})` : ''}`;
-    const doing = sw.dose ? 'Dosing: reagent → syringe → flask' : sw.purge ? 'Purging: reagent → syringe → waste' : moving ? (flow > 1e-6 ? 'Pushing out' : flow < -1e-6 ? 'Drawing in' : 'Moving') : 'Idle';
+    const paused = v.paused === 1;
+    const doing = paused ? `${sw.dose ? 'Dose' : 'Purge'} paused: fix what you need, then Resume` : sw.dose ? 'Dosing: reagent → syringe → flask' : sw.purge ? 'Purging: reagent → syringe → waste' : moving ? (flow > 1e-6 ? 'Pushing out' : flow < -1e-6 ? 'Drawing in' : 'Moving') : 'Idle';
     caption.textContent = `${doing} · valve on ${portWord} · tap a port to turn the valve`;
     svg.setAttribute('aria-label', caption.textContent);
   }

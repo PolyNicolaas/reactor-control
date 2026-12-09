@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DeviceInstance } from '../../core/device';
 import { peer, runSafety, snap } from '../shared/testing';
-import { MAX_LOOPS, planTransfer, rateToV, sp30, toInc, vToRate } from './module';
+import { MAX_LOOPS, planTransfer, rateToV, resumeCommand, sp30, toInc, vToRate } from './module';
 import { sp30Safety } from './safety';
 import { Sp30Sim } from './sim';
 
@@ -52,6 +52,28 @@ describe('dose and purge command strings (loops g…G, p. 29)', () => {
     expect(() => planTransfer({ ...base, volumeMl: 1, toPort: 2 })).toThrow(/same port/);
     expect(() => planTransfer({ ...base, volumeMl: 1, pushRate: 100 })).toThrow(/Dose rate: a 0.5 mL syringe runs at 0.05–60 mL\/min/);
     expect(() => planTransfer({ ...base, syringeMl: 0.05, fillRate: 5, pushRate: 1, volumeMl: 0.05 * (MAX_LOOPS + 2) })).toThrow(/loops at most/);
+  });
+});
+
+describe('resuming a paused job (from the state now)', () => {
+  const set = { syringeMl: 0.5, flaskPort: 1, reagentPort: 2, wastePort: 6 };
+  const intended = { fillRate: 30, doseRate: 5 };
+  const ctx = (values: Record<string, number>, switches = { drive: true, dose: true }) =>
+    ({ set, intended, snapshot: { values: { busy: 0, error: 0, ...values }, setpoints: {}, switches } }) as never;
+  it('pushes the syringe into the flask, then refills for the rest', () => {
+    // 0.2 mL in the syringe (1200), 0.7 mL left: push 0.2, then one full 0.5 mL stroke.
+    expect(resumeCommand('dose', ctx({ pos: 1200, doseLeft: 0.7 }))).toBe('B1V500A0M200B2V3000A3000M200B1V500A0M200R');
+  });
+  it('pushes only what is left when the syringe holds more', () => {
+    expect(resumeCommand('dose', ctx({ pos: 2400, doseLeft: 0.1 }))).toBe('B1V500A1800M200R');
+  });
+  it('an empty syringe starts with fresh strokes; a purge resumes to waste at the fill rate', () => {
+    expect(resumeCommand('purge', ctx({ pos: 0, purgeLeft: 0.25 }, { drive: true, purge: true } as never))).toBe('B2V3000A1500M200B6V3000A0M200R');
+  });
+  it('refuses when nothing is left, while moving, or with an error', () => {
+    expect(() => resumeCommand('dose', ctx({ pos: 0, doseLeft: 0 }))).toThrow(/Nothing left/);
+    expect(() => resumeCommand('dose', ctx({ pos: 0, doseLeft: 1, busy: 1 }))).toThrow(/still moving/);
+    expect(() => resumeCommand('dose', ctx({ pos: 0, doseLeft: 1, error: 9 }))).toThrow(/error 9/);
   });
 });
 
@@ -124,7 +146,7 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await dev.setSetpoint('doseRate', 6);
     await dev.setSwitch('dose', true);
     await expect(dev.setSwitch('purge', true)).rejects.toThrow(/already running/);
-    await expect(dev.setSetpoint('port', 3)).rejects.toThrow(/switch it off first/);
+    await expect(dev.setSetpoint('port', 3)).rejects.toThrow(/Pause it/);
     await wait(400);
     await dev.setSwitch('dose', false);
     expect(await until(() => !slave.busy)).toBe(true);
@@ -208,6 +230,77 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await wait(250);
     expect(dev.snapshot.values.dispensed).toBe(0);
     expect(dev.snapshot.values.doseDone).toBe(0);
+    await dev.disconnect(false);
+  });
+
+  it('Pause stops the dose part way and keeps it open; fixes are allowed; Resume finishes exactly the dose', { timeout: 30000 }, async () => {
+    const { dev, slave, sent } = await connect();
+    dev.setSafetySetting('syringeMl', 0.5);
+    dev.setSafetySetting('rateMax', 60);
+    await dev.setSwitch('drive', true);
+    await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
+    await dev.setSetpoint('dose', 1.2);
+    await dev.setSetpoint('doseRate', 15);
+    await dev.setSetpoint('fillRate', 30);
+    const pause = sp30.actions!.find((a) => a.key === 'pause_dose')!;
+    const resume = sp30.actions!.find((a) => a.key === 'resume_dose')!;
+    expect(pause.shownWhen!(dev.snapshot)).toBe(false); // nothing to pause yet
+    await dev.setSwitch('dose', true);
+    expect(pause.shownWhen!(dev.snapshot)).toBe(true);
+    // Pause while the first stroke is being pushed into the flask.
+    expect(await until(() => slave.port === 1 && slave.pos > 0 && slave.pos < 2500, 8000)).toBe(true);
+    await dev.runAction('pause_dose');
+    expect(sent.slice(-1)[0]).toBe('TR');
+    await wait(1500); // longer than a job end check: a paused dose must not end by itself
+    expect(dev.snapshot.switches.dose).toBe(true);
+    expect(dev.snapshot.values.paused).toBe(1);
+    expect(dev.status).toBe('Paused');
+    expect(resume.shownWhen!(dev.snapshot)).toBe(true);
+    expect(pause.shownWhen!(dev.snapshot)).toBe(false);
+    // While paused, a fix is allowed (turn the valve and back), a new job is not.
+    await dev.setSetpoint('port', 3);
+    await until(() => slave.port === 3 && dev.snapshot.values.busy === 0);
+    await expect(dev.setSwitch('purge', true)).rejects.toThrow(/paused/);
+    const inSyringe = slave.pos;
+    expect(inSyringe).toBeGreaterThan(0);
+    // Resume: the syringe's contents go into the flask first (valve back to 1), then fresh strokes.
+    await dev.runAction('resume_dose');
+    expect(sent.slice(-1)[0]).toMatch(/^B1V1500A0M200/);
+    expect(await until(() => dev.snapshot.switches.dose === false, 15000)).toBe(true);
+    const toFlask = slave.pushedOut.filter(([q]) => q === 1).reduce((a, [, n]) => a + n, 0);
+    // 1.2 mL = 7200 increments; Added to flask errs high, so a resumed dose may come out a little short, never over.
+    expect(toFlask).toBeLessThanOrEqual(7200);
+    expect(toFlask).toBeGreaterThan(7200 - 300);
+    expect(dev.snapshot.values.paused).toBe(0);
+    expect(slave.foreverLoops).toBe(0);
+    await dev.disconnect(false);
+  });
+
+  it('Start over: stops, ends the job, zeroes the counters and initializes again (refused while a safety stop locks the drive)', { timeout: 15000 }, async () => {
+    const { dev, slave, sent } = await connect();
+    dev.setSafetySetting('rateMax', 600);
+    await dev.setSwitch('drive', true);
+    await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
+    await dev.setSetpoint('fillRate', 600);
+    await dev.setSetpoint('doseRate', 600);
+    await dev.setSetpoint('port', 1);
+    await until(() => dev.snapshot.values.port === 1 && dev.snapshot.values.busy === 0);
+    await dev.setSetpoint('volume', 2);
+    await until(() => dev.snapshot.values.pos === 1200 && dev.snapshot.values.busy === 0);
+    await dev.setSetpoint('volume', 1);
+    await until(() => dev.snapshot.values.pos === 600 && dev.snapshot.values.busy === 0);
+    await wait(250);
+    expect(dev.snapshot.values.dispensed).toBeCloseTo(1, 2);
+    await dev.runAction('startOver');
+    expect(sent.slice(-2)).toEqual(['TR', 'Z0,0,6N0R']);
+    expect(dev.snapshot.values.dispensed).toBe(0);
+    expect(dev.snapshot.switches.drive).toBe(true);
+    expect(await until(() => slave.initialized && !slave.busy && slave.pos === 0 && slave.port === 6)).toBe(true);
+    await wait(300);
+    expect(dev.snapshot.values.dispensed).toBe(0); // the initialization went to waste, not the flask
+    // A safety stop that locks out the drive also blocks Start over (it would move the pump).
+    dev.tripped.pumpError = 'test';
+    await expect(dev.runAction('startOver')).rejects.toThrow(/locked out by a safety stop/);
     await dev.disconnect(false);
   });
 

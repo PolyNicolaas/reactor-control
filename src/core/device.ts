@@ -704,9 +704,24 @@ export class DeviceInstance {
     if (!a) throw new Error(`No action ${key}`);
     const on = (a.blockedBy ?? []).find((k) => this.snapshot.switches[k]);
     if (on) throw new Error(`${a.label}: switch ${this.driver.switches.find((s) => s.key === on)?.label ?? on} off first.`);
+    const lock = a.lockedOutWith ? this.lockedBy(a.lockedOutWith) : undefined;
+    if (lock) throw new Error(`${a.label}: locked out by a safety stop (${lock}). Reset it on the card first.`);
     if (a.command) {
       const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
-      await this.send(a.command(ctx));
+      const cmds = a.command(ctx);
+      const list = Array.isArray(cmds) ? cmds : [cmds];
+      for (let i = 0; i < list.length; i++) {
+        // A later command may meet the unit still finishing the one before (a valve turn after a stop): retry.
+        for (let tries = 0; ; tries++) {
+          try {
+            await this.send(list[i]);
+            break;
+          } catch (e) {
+            if (i === 0 || tries >= 10) throw e;
+            await new Promise((r) => setTimeout(r, 300));
+          }
+        }
+      }
     }
     a.apply?.(this.snapshot);
     this.log('info', a.logText);
