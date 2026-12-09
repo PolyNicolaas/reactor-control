@@ -64,6 +64,8 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await dev.setSetpoint('volume', 2.5);
     expect(sent.slice(-1)[0]).toBe('V6000A1500R');
     expect(await until(() => Math.abs((dev.snapshot.values.volume ?? 0) - 2.5) < 1e-9)).toBe(true);
+    // The target cannot be read back from the pump: the card shows what was applied, in mL with decimals.
+    expect(dev.tracking('volume').text).toBe('Set 2.500 mL · actual 2.500 mL ✓');
     expect(dev.snapshot.setpoints.rate).toBeCloseTo(600);
     // Nothing went to the flask yet (port 2 is a reservoir here; flask = port 1).
     expect(dev.snapshot.values.dispensed).toBe(0);
@@ -83,6 +85,8 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await until(() => slave.initialized && !slave.busy);
     await dev.setSetpoint('rate', 6); // 60 inc/s: slow
     await dev.setSetpoint('volume', 5);
+    await wait(3500); // past the 3 s grace: a slow move is "rising", not "stuck"
+    expect(dev.tracking('volume').text).toMatch(/^Set 5\.000 mL · actual 0\.\d{3} mL, rising…$/);
     await expect(dev.setSetpoint('port', 3)).rejects.toThrow(/busy/);
     await dev.stopAll();
     expect(slave.busy).toBe(false);
