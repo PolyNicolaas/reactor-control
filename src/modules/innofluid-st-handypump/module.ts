@@ -9,7 +9,9 @@ import { HandyPumpSim } from './sim';
 // The module to read for: Modbus RTU on RS-485 (core/modbus.ts), several pumps on ONE cable (each card
 // owns an address), and a flow the app has to compute from rpm with a calibration it asks the user for.
 // Sources (docs/manuals/innofluid-st-handypump/notes.md): Innofluid "Standard MODBUS Communication
-// Protocol" (registers 1000–1002, p. 3–4) and the ST-HandyPump datasheet (Drifton, 2023).
+// Protocol" (registers 1000–1002, p. 3–4; confirmed as this pump's map when the maker sent it with the user
+// manual), the ST-HandyPump user manual (RS-485 on pins 5 A+ / 4 B−, address 1–32 on the knob, p. 3–8) and
+// the datasheet (Drifton, 2023).
 // Our units: 2 × ST-HandyPump with HandyPump01 heads (Elexan quote 2611051v1, 2026-11-05). Not on the bench yet.
 //
 // How the app drives it:

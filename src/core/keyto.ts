@@ -77,7 +77,7 @@ export function parseReplyText(text: string): KeytoReply | undefined {
 export const isIdle = (status: number) => (status & 0x20) !== 0;
 export const errorCode = (status: number) => status & 0x0f;
 
-/** Table 6 (p. 18–19) with what to do, from the Q&A (p. 44). */
+/** Keyto Table 6 (p. 18–19) and the SP30-Sn manual (p. 31–32), with what to do from the Keyto Q&A (p. 44). */
 export const ERRORS: Record<number, string> = {
   1: 'initialization error (plunger stuck? initialize again)',
   2: 'invalid command',
@@ -85,11 +85,12 @@ export const ERRORS: Record<number, string> = {
   4: 'invalid command sequence',
   6: 'non-volatile memory error (restart the pump)',
   7: 'not initialized (switch Drive on to initialize)',
+  8: 'valve command failed (valve blocked or not homed; initialize to clear)',
   9: 'plunger overload (blocked line or too much back pressure; initialize to clear)',
   10: 'valve overload (valve blocked; initialize to clear)',
   11: 'plunger move not allowed (the valve is not connected to the syringe)',
   12: 'internal error (contact the maker)',
-  15: 'pump busy (wait for the current move to finish)',
+  15: 'command overflow (pump busy with a move, or command too long; wait and try again)',
 };
 
 export function errorText(code: number): string {

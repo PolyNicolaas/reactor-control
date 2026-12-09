@@ -1,15 +1,18 @@
 import { ETX, STX, decodeReply, encodeCommand, frameLength, replyText, xorSum } from '../../core/keyto';
 import type { Transport } from '../../core/types';
+import { PULSES_PER_STROKE, STROKE } from './constants';
 
 /**
  * A simulated syringe pump that answers real OEM frames (checksum, sequence and REPEAT bit), so the app
- * and the tests go through the same codec as the hardware. Behaviour follows the Keyto 5A33 manual
- * (PDF pages): commands run only with R (p. 22), a move sent while moving is refused with error 15
- * (p. 44), moving the plunger before initializing gives error 7, initializing resets the speed to 1400
- * increments/s (p. 27) and empties the syringe through the output port (p. 24).
+ * and the tests go through the same codec as the hardware. Behaviour follows the SP30-Sn manual (pages
+ * as printed): commands run only with R (p. 29), a move sent while moving is refused with error 15,
+ * moving the plunger before initializing gives error 7, so does N before Z (FlowPro bench note),
+ * initializing resets the speed to 1400 pulses/s (p. 26) and empties the syringe through the output port
+ * (p. 23). Speed V is in pulses/s, 12000 per stroke (p. 22), so N0 moves V/4 increments per second.
+ * "?0" is not a report command here (p. 21): the sim refuses it, so the app must ask with "?".
  *
  * Fault for tests: `jam()` makes the next plunger move stop with a plunger overload (error 9) part way.
- * `silent = true` stops all replies (cable off). The plunger moves in real time at V increments/s.
+ * `silent = true` stops all replies (cable off). The plunger moves in real time at V/4 increments/s (N0).
  */
 export class Sp30Slave {
   address = 1;
@@ -17,10 +20,12 @@ export class Sp30Slave {
   initialized = false;
   pos = 0;          // increments, 0 = plunger at the top (syringe empty)
   port = 1;
-  speed = 1400;     // V, increments/s (default, Table 33)
+  speed = 1400;     // V, pulses/s (default, p. 26)
   mode = 0;         // N
   error = 0;        // persistent error (overloads, init error), cleared by initializing
   silent = false;
+  /** Runs the pump's clock this many times faster than real time (tests; 1 = real time). */
+  timeScale = 1;
   /** Times a G0 (loop forever) was received. The app must never send one. */
   foreverLoops = 0;
   /** Every syringe-emptying the pump did into a port, for tests: [port, increments]. */
@@ -62,11 +67,12 @@ export class Sp30Slave {
         }
         continue;
       }
-      // plunger move towards a.to at this.speed increments/s
+      // plunger move towards a.to at this.speed pulses/s
+      const incPerS = (this.speed * STROKE) / PULSES_PER_STROKE;
       const dir = Math.sign(a.to - this.pos);
-      const need = Math.abs(a.to - this.pos) / this.speed;
+      const need = Math.abs(a.to - this.pos) / incPerS;
       const used = Math.min(left, need);
-      const moved = Math.round(used * this.speed) * dir;
+      const moved = Math.round(used * incPerS) * dir;
       const from = this.pos;
       this.pos = used >= need ? a.to : this.pos + moved;
       if (this.pos < from) this.pushedOut.push([this.port, from - this.pos]);
@@ -100,11 +106,11 @@ export class Sp30Slave {
   }
 
   private run(cmd: string): { status: number; data: string } {
-    // Queries (p. 32–33): answered with data, never executed as moves.
-    const q = /^\?(\d+)$/.exec(cmd);
+    // Queries (p. 21): answered with data, never executed as moves. "?" = absolute position (-1 here).
+    const q = /^\?(\d*)$/.exec(cmd);
     if (q || cmd === 'Q') {
-      const n = q ? Number(q[1]) : 29;
-      const data: Record<number, string> = { 0: String(this.pos), 2: String(this.speed), 6: String(this.port), 23: '231227106', 28: String(this.mode), 29: '' };
+      const n = q ? (q[1] === '' ? -1 : Number(q[1])) : 29;
+      const data: Record<number, string> = { [-1]: String(this.pos), 2: String(this.speed), 4: String(this.pos), 6: String(this.port), 23: 'SP30SXH0.3V1.2.2_STD_6', 24: '80', 28: String(this.mode), 29: '' };
       if (!(n in data)) return { status: this.status(2), data: '' };
       return { status: this.status(), data: data[n] };
     }
@@ -133,7 +139,7 @@ export class Sp30Slave {
     for (const [, c, arg] of toks) {
       const n = arg === undefined ? undefined : Number(arg.split(',')[0]);
       if ('ZYW'.includes(c)) initialized = true;
-      if ('AaPpDd'.includes(c) && !initialized) return { status: this.status(7), data: '' };
+      if (('AaPpDd'.includes(c) || c === 'N') && !initialized) return { status: this.status(7), data: '' };
       if ('Aa'.includes(c) && (n === undefined || n > 3000)) return { status: this.status(3), data: '' };
       if (c === 'V' && (n === undefined || n < 5 || n > 6000)) return { status: this.status(3), data: '' };
       if ('BIOE'.includes(c) && n !== undefined && (n < 1 || n > this.ports)) return { status: this.status(3), data: '' };
@@ -151,7 +157,7 @@ export class Sp30Slave {
         this.queue.push({ kind: 'wait', s: 0.3, done: () => { this.port = out; this.error = 0; } });
         this.queue.push({ kind: 'wait', s: 0, done: () => { if (this.pos > 0) this.pushedOut.push([this.port, this.pos]); } });
         this.queue.push({ kind: 'wait', s: 0.5, done: () => { this.pos = 0; this.initialized = true; } });
-        this.queue.push({ kind: 'speed', v: 1400 }); // speed back to its default (p. 27)
+        this.queue.push({ kind: 'speed', v: 1400 }); // speed back to its default (p. 26)
         target = 0;
       } else if ('BIOE'.includes(c)) {
         const to = n ?? (c === 'O' ? this.ports : 1);
@@ -194,7 +200,7 @@ export class Sp30SimTransport implements Transport {
 
   async request(cmd: string): Promise<string | null> {
     const now = Date.now();
-    this.slave.step(Math.min(10, (now - this.last) / 1000));
+    this.slave.step(Math.min(10, (now - this.last) / 1000) * this.slave.timeScale);
     this.last = now;
     this.onLog?.('tx', cmd);
     await new Promise((r) => setTimeout(r, 5));

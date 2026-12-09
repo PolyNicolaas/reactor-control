@@ -29,7 +29,11 @@ covers both Innofluid modules: which adapter to buy or build, how to daisy-chain
 - **Dispensed errs high, never low** (`pumpVolume` in `../shared/innofluid/pumpSafety.ts`): a failed speed read uses
   the last speed; time is counted while the pump runs now or ran at the previous poll, across gaps with no replies;
   a "stopped" reply switches the card off only on two polls in a row while it is on (one poll can race a start).
-- **Speed max 300 rpm** from the HandyPump datasheet (the generic sheet says 600).
+- **Speed max 300 rpm** from the HandyPump datasheet and user manual (p. 8; the generic sheet says 600).
+- **Wiring** (user manual p. 3–4, 8): RS-485 **A+ on pin 5, B− on pin 4** of the 15-pin external-control connector;
+  no ground pin is named. Address 1–32 is set on the pump: stop it, press the knob, turn, press again (p. 3).
+  If the pump is in external **level** mode (pin 3 active), Modbus cannot start, stop or reverse it (p. 5).
+  The pump also speaks Modbus on its USB-B port (p. 7): not used yet (see notes).
 - **Running is read** from register 1000 every poll. Whether the pump answers reads is not shown in the sheet —
   the first bench check. Without it, *Run reading* stops the pump after 10 s.
 - **Direction is never written** (set it on the pump; a reversed pump pulls from the flask). It is read and recorded.
@@ -51,4 +55,5 @@ back to 0 (`onReset`).
 ## Still to check on the bench
 
 See the checklist in [`notes.md`](../../../docs/manuals/innofluid-st-handypump/notes.md): pins, reads with function
-03, even parity, keypad start/stop seen in `R1000`, mL per revolution per tubing.
+03, even parity (the sheet says even), the connector type and whether a ground is needed, keypad start/stop seen in
+`R1000`, mL per revolution per tubing, and whether the USB port is usable instead of the adapter.

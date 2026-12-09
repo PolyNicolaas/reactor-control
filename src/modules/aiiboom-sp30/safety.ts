@@ -1,5 +1,6 @@
 import type { ModuleSafety, SafetyRule } from '../../core/types';
 import { ERRORS } from '../../core/keyto';
+import { PULSES_PER_STROKE, V_MAX, V_MIN } from './constants';
 import { noStirring } from '../shared/innofluid/pumpSafety';
 
 // Safety rules owned by the syringe pump module. They stop the pump's Drive (T, terminate, p. 31).
@@ -44,14 +45,14 @@ export const setup: SafetyRule = {
 };
 
 /**
- * Overloads stop the pump by themselves (p. 44); this rule makes them a safety stop on the card, so the
+ * Overloads stop the pump by themselves (Keyto p. 44); this rule makes them a safety stop on the card, so the
  * cause is logged with a camera clip and nobody carries on before looking at the line.
  */
-const SERIOUS = [1, 9, 10, 12];
+const SERIOUS = [1, 8, 9, 10, 12]; // 8 = valve command failed (SP30 p. 32): the valve may sit on the wrong port
 export const pumpError: SafetyRule = {
   key: 'pumpError',
   label: 'Pump error',
-  why: 'A plunger overload means the line is blocked or the back pressure is too high (p. 28: narrow or long tubing at a high rate); pushing on could burst a fitting and spray reagent. A valve overload means the valve is jammed. The pump stops by itself; this rule also stops the drive and any dose or purge, logs it and asks you to check the line before you initialize again.',
+  why: 'A plunger overload means the line is blocked or the back pressure is too high (Keyto p. 28: narrow or long tubing at a high rate); pushing on could burst a fitting and spray reagent. A valve overload or a failed valve command means the valve is jammed or on the wrong port. The pump stops by itself; this rule also stops the drive and any dose or purge, logs it and asks you to check the line before you initialize again.',
   switches: ALL,
   required: true,
   evaluate({ s, mem }) {
@@ -95,10 +96,10 @@ export const statusReading: SafetyRule = {
 export const rateLimit: SafetyRule = {
   key: 'rate',
   label: 'Max rate into flask',
-  why: 'Adding reagent faster than planned can make an exothermic reaction run away, and a fast push through narrow tubing builds pressure (p. 28). This stops the pump while it pushes into the flask faster than the limit, whether the speed came from the card or from the bench terminal.',
+  why: 'Adding reagent faster than planned can make an exothermic reaction run away, and a fast push through narrow tubing builds pressure (Keyto p. 28). This stops the pump while it pushes into the flask faster than the limit, whether the speed came from the card or from the bench terminal.',
   switches: ALL,
   defaultOn: true,
-  settings: [{ key: 'rateMax', label: 'Max rate into flask', unit: 'mL/min', default: 5, min: 0.01, max: 1500, step: 0.01, hint: 'A choice for the reaction, not a pump setting: set it per reaction. The pump itself runs at 0.1 × to 120 × the syringe size per minute (0.05–60 mL/min for a 0.5 mL syringe). Moves to and from other ports (reagent, waste) are not limited.' }],
+  settings: [{ key: 'rateMax', label: 'Max rate into flask', unit: 'mL/min', default: 5, min: 0.01, max: 1500, step: 0.01, hint: 'A choice for the reaction, not a pump setting: set it per reaction. The pump itself runs at 0.025 × to 30 × the syringe size per minute (0.0125–15 mL/min for a 0.5 mL syringe). Moves to and from other ports (reagent, waste) are not limited.' }],
   evaluate({ s, set }) {
     const max = set.rateMax;
     // The pump's own speed now (read back with ?2): while it pushes into the flask, that is the dose speed.
@@ -139,11 +140,11 @@ export const volumeLimit: SafetyRule = {
 /** The Innofluid pumps' rule, stopping this pump's drive. It reads `running` (dosing into the flask). */
 export const dosingNeedsStirring: SafetyRule = { ...noStirring, switches: ALL };
 
-/** The pump's speed range for a syringe (V 5–6000 increments/s over 3000 per stroke, p. 28), for rule texts. */
+/** The pump's speed range for a syringe (V 5–6000 pulses/s, 12000 per stroke, p. 26), for rule texts. */
 function rangeText(ml: number): string {
   if (!(ml > 0)) return '';
-  const lo = (5 * ml * 60) / 3000;
-  const hi = (6000 * ml * 60) / 3000;
+  const lo = (V_MIN * ml * 60) / PULSES_PER_STROKE;
+  const hi = (V_MAX * ml * 60) / PULSES_PER_STROKE;
   const f = (v: number) => String(Number(v.toPrecision(3)));
   return ` · a ${f(ml)} mL syringe runs ${f(lo)}–${f(hi)} mL/min`;
 }

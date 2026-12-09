@@ -89,7 +89,7 @@ describe('Keyto bus over a (fake) serial port', () => {
     const t = transportFor(port, KEYTO_LINK(1), 200);
     expect(t).toBeInstanceOf(KeytoTransport);
     await t.open();
-    expect(await t.request('?23', true)).toBe('S103 231227106'); // idle + error 7: not initialized yet
+    expect(await t.request('?23', true)).toBe('S103 SP30SXH0.3V1.2.2_STD_6'); // idle + error 7: not initialized yet
     expect(await t.request('ZR', true)).toBe('S64'); // busy
     await t.close();
   });

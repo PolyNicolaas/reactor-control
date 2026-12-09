@@ -9,37 +9,40 @@ import { Sp30Sim } from './sim';
 // The module to read for: a unit that MOVES TO POSITIONS instead of running at a speed, and jobs the unit
 // runs by itself (a dose, a purge: the syringe refilled as often as needed) started from one switch.
 //
-// Sources (docs/manuals/aiiboom-sp30/notes.md): Aiiboom publishes no manual. The pump is run on the Keyto
-// 5A33 manual (G-5AXX-007 v1.3), the same 30 mm design and command set (Cavro-style). Pages are PDF pages.
+// Sources (docs/manuals/aiiboom-sp30/notes.md): the maker's SP30-Sn Series Manual (2026.08 V1.0, sent by
+// Aiiboom; "p." = its page numbers, which are also the PDF pages) and the maker's FlowPro app profile
+// (aiiboom_sp30.json, bench-measured speeds). The Keyto 5A33 manual, used before the maker's arrived, is
+// cited as "Keyto p." where the SP30 manual says nothing (REPEAT bit, 255-byte limit).
 // Bench 2026-12-09: our pump answers on DB15 pins 11/12 at 9600 8N1 in OEM framing, firmware SP30SXH0.3V1.2.2_STD_6.
 //
 // How the app drives it:
 // - OEM serial protocol (core/keyto.ts): checksummed frames, and a lost reply is resent with the REPEAT
-//   bit so the pump cannot run a command twice (p. 19–20). Address 1–15 from the address switch.
-// - Drive ON = initialize: N0 (3000 increments per stroke, p. 22) then Z with the waste port as the
-//   output port (p. 24): the syringe is emptied there, so the card asks first. OFF and Stop all = T (p. 31).
+//   bit so the pump cannot run a command twice (Keyto p. 19–20). Address 1–15 = dial 0–E (p. 9).
+// - Drive ON = initialize: Z with the waste port as the output port (p. 23), THEN N0 (3000 increments
+//   per stroke, p. 22): the pump refuses N before it is initialized (FlowPro bench note). The syringe is
+//   emptied through the output port, so the card asks first. OFF and Stop all = T (p. 31).
 // - PURGE and DOSE (switches): the card keeps Purge volume, Dose, Dose rate and Fill rate (local setpoints:
 //   nothing is sent when they are set). Switching one on sends the whole job as ONE command string that
-//   the pump runs by itself, with the loop commands g…G (p. 30):
+//   the pump runs by itself, with the loop commands g…G (p. 29):
 //     per stroke  B<reagent> V<fill> A<n> M200  B<to> V<push> A0 M200
 //   full strokes in a loop, then one part stroke for the rest. Purge pushes to the waste port at the fill
 //   rate (fills the reagent line and syringe, no air); Dose pushes to the flask port at the dose rate.
-//   The switch turns itself off when the pump is idle again. G0 means "loop forever" (p. 30): never sent.
+//   The switch turns itself off when the pump is idle again. G0 is never sent (Keyto p. 30: loop forever;
+//   the SP30 counts 1–4294967295, p. 29).
 //   If the Pi or the link fails, the pump finishes the job (each move ends by itself); the Status reading
 //   rule keeps sending T until the pump answers.
-// - Manual moves: Syringe volume = absolute plunger position in mL ("A", p. 27), at the fill rate when
-//   drawing in and the dose rate when pushing out; Valve port = "B<n>R", optimal path (p. 26). The pump
-//   refuses a move while it moves (error 15, p. 44): the card shows the refusal.
-// - Polled: Q (status), ?0 (position), ?6 (valve port), ?2 (the pump's current speed), ?28 (step mode)
-//   (Table 45, p. 32–33). Flow, Added to flask and Dosed are worked out from the plunger position and port.
+// - Manual moves: Syringe volume = absolute plunger position in mL ("A", p. 24), at the fill rate when
+//   drawing in and the dose rate when pushing out; Valve port = "B<n>R", shortest path (p. 28). The pump
+//   refuses a move while it moves (error 15): the card shows the refusal.
+// - Speed: V is in pulses/s, 5–6000 (p. 26), and a full stroke is 12,000 pulses in either step mode (p. 22;
+//   FlowPro bench: 1 mL at 1 mL/min sent as V800 took 15 s). So V = mL/min ÷ 60 × 12000 ÷ syringe mL.
+// - Polled: Q (status, p. 31), ? (plunger position), ?6 (valve port), ?2 (top speed), ?28 (step mode)
+//   (report commands, p. 21). Flow, Added to flask and Dosed are worked out from the plunger position and port.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Increments per full stroke in step mode N0 (p. 22, p. 27). The app always initializes in N0. */
-export const STROKE = 3000;
-/** Speed range in increments per second (V, Table 33, p. 28). */
-export const V_MIN = 5;
-export const V_MAX = 6000;
-/** Loop count range (G, Table 37, p. 30); 0 = forever and is never sent. */
+import { PULSES_PER_STROKE, STROKE, V_MAX, V_MIN } from './constants';
+export { PULSES_PER_STROKE, STROKE, V_MAX, V_MIN };
+/** Loop count cap (G, p. 29 allows 1–4294967295; kept at the Keyto 48000); 0 is never sent. */
 export const MAX_LOOPS = 48000;
 /** Pause after each plunger move before the valve turns, to let the pressure settle (M, p. 30). */
 export const SETTLE_MS = 200;
@@ -51,9 +54,9 @@ const stroke = (s: DeviceSnapshot) => ((s.values.mode ?? 0) === 0 ? STROKE : 240
 /** mL in the syringe ↔ plunger increments, for a syringe of `ml` mL. */
 export const toInc = (volMl: number, ml: number, full = STROKE) => Math.round((volMl / ml) * full);
 export const toMl = (inc: number, ml: number, full = STROKE) => (inc / full) * ml;
-/** mL/min ↔ increments per second (N0: speed counted in the same 3000 increments per stroke). */
-export const rateToV = (mlMin: number, ml: number) => Math.round(((mlMin / 60) * STROKE) / ml);
-export const vToRate = (v: number, ml: number) => ((v * ml) / STROKE) * 60;
+/** mL/min ↔ V pulses per second: a full syringe is PULSES_PER_STROKE pulses. */
+export const rateToV = (mlMin: number, ml: number) => Math.round(((mlMin / 60) * PULSES_PER_STROKE) / ml);
+export const vToRate = (v: number, ml: number) => ((v * ml) / PULSES_PER_STROKE) * 60;
 
 export interface TransferPlan {
   cmd: string;
@@ -84,7 +87,7 @@ export function planTransfer(o: { volumeMl: number; syringeMl: number; fillRate:
   else if (full > 1) cmd += `g${one(STROKE)}G${full}`; // full ≥ 2, never G0
   if (rest > 0) cmd += one(rest);
   cmd += 'R';
-  if (cmd.length > 250) throw new Error('Command too long for the pump (255 bytes, p. 22)');
+  if (cmd.length > 250) throw new Error('Command too long for the pump (255 bytes, Keyto p. 22)');
   return { cmd, full, rest, ml: toMl(total, o.syringeMl) };
 }
 
@@ -145,13 +148,14 @@ export const sp30: DeviceDriver = {
     { key: 'dispensed', label: 'Added to flask', unit: 'mL', decimals: 3, group: 'dose' },
     { key: 'volume', label: 'In syringe', unit: 'mL', chart: true, decimals: 3, group: 'plunger' },
     { key: 'flow', label: 'Flow', unit: 'mL/min', chart: true, decimals: 3, group: 'plunger' },
-    // Status byte (Table 6, p. 18–19): 96 idle, 64 busy, low 4 bits an error code. Every poll.
+    // Status byte (p. 31–32): 96 idle, 64 busy, low 4 bits an error code. Every poll.
     { key: 'status', label: 'Status byte', unit: 'code', cmd: 'Q', hidden: true, group: 'plunger' },
     { key: 'busy', label: 'Moving', unit: '0/1', hidden: true, group: 'plunger' },
     { key: 'error', label: 'Error code', unit: 'code', hidden: true, group: 'plunger' },
-    { key: 'pos', label: 'Plunger position', unit: 'inc', cmd: '?0', hidden: true, group: 'plunger' },
+    // Absolute plunger position: "?" (p. 21). ("?0" is not a report command; on our pump it answered 96.)
+    { key: 'pos', label: 'Plunger position', unit: 'inc', cmd: '?', hidden: true, group: 'plunger' },
     // The pump's speed now (V, ?2): the fill speed while filling, the push speed while pushing.
-    { key: 'speed', label: 'Pump speed', unit: 'inc/s', cmd: '?2', hidden: true, group: 'plunger' },
+    { key: 'speed', label: 'Pump speed', unit: 'pulses/s', cmd: '?2', hidden: true, group: 'plunger' },
     { key: 'pumpRate', label: 'Pump speed', unit: 'mL/min', hidden: true, group: 'plunger' },
     { key: 'mode', label: 'Step mode', unit: 'N', cmd: '?28', everyN: 10, hidden: true, group: 'plunger' },
     // 1 while the plunger pushes out of the flask port (what "Dose only while stirring" watches).
@@ -228,11 +232,11 @@ export const sp30: DeviceDriver = {
     const ml = syringe(set);
     const reagent = set.reagentPort ?? DEFAULTS.reagentPort;
     if (sw.key === 'drive') {
-      // Initialization force by syringe size (Table 18, p. 24): full for ≥ 1 mL, less for small syringes.
+      // Initialization force by syringe size (p. 23): full for ≥ 1 mL, half for 250–500 µL, a third below.
       const force = ml >= 1 ? 0 : ml >= 0.25 ? 1 : 2;
-      // N0 first: positions and speeds in 3000 increments per stroke (p. 22). Z<force>,<input port>,<output port>
-      // (Table 19, p. 24): input left at port 1, output = the waste port, where the syringe is emptied.
-      return `N0Z${force},0,${set.wastePort ?? DEFAULTS.wastePort}R`;
+      // Z<force>,<input port>,<output port> (p. 18, p. 23): input left at port 1, output = the waste port,
+      // where the syringe is emptied. THEN N0 (3000 increments per stroke, p. 22): the SP30 refuses N before Z.
+      return `Z${force},0,${set.wastePort ?? DEFAULTS.wastePort}N0R`;
     }
     if (sw.key === 'purge') {
       readyForJob('purge', ctx);
@@ -260,12 +264,12 @@ export const sp30: DeviceDriver = {
     const ml = syringe(set);
     if ((snapshot.values.mode ?? 0) !== 0) throw new Error(`The pump is in step mode N${snapshot.values.mode}; switch Drive off and on to initialize it in N0 first.`);
     // volume: drawing in at the fill rate, pushing out at the dose rate. Every move carries its speed, because
-    // initializing resets the pump's speed to its fast default (p. 27).
+    // initializing resets the pump's speed to its default, 1400 pulses/s (p. 26).
     const inc = toInc(v, ml);
     if (inc < 0 || inc > STROKE) throw new Error(`${v} mL is outside a ${ml} mL syringe`);
     const drawing = inc > (snapshot.values.pos ?? 0);
     const rate = drawing ? (intended.fillRate ?? intended.doseRate) : intended.doseRate;
-    if (rate === undefined) throw new Error(`Set a ${drawing ? 'Fill rate (or Dose rate)' : 'Dose rate'} first. After initializing, the pump's own speed is its fast default (p. 27), too fast to dose with.`);
+    if (rate === undefined) throw new Error(`Set a ${drawing ? 'Fill rate (or Dose rate)' : 'Dose rate'} first. After initializing, the pump's own speed is its fast default (1400 pulses/s), too fast to dose with.`);
     return `V${checkV(rate, ml, drawing ? 'Fill rate' : 'Dose rate')}A${inc}R`;
   },
   stopCommands: ['TR'],
@@ -361,7 +365,7 @@ function syringe(set: Record<string, number>): number {
 function checkV(rateMlMin: number, ml: number, what = 'Rate'): number {
   const v = rateToV(rateMlMin, ml);
   if (v < V_MIN || v > V_MAX) {
-    throw new Error(`${what}: a ${ml} mL syringe runs at ${tidy(vToRate(V_MIN, ml))}–${tidy(vToRate(V_MAX, ml))} mL/min (the pump's 5–6000 increments/s, p. 28)`);
+    throw new Error(`${what}: a ${ml} mL syringe runs at ${tidy(vToRate(V_MIN, ml))}–${tidy(vToRate(V_MAX, ml))} mL/min (the pump's 5–6000 pulses/s, p. 26)`);
   }
   return v;
 }
