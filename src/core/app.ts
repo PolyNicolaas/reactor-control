@@ -1,9 +1,9 @@
 import { DeviceInstance, type DeviceEvent } from './device';
 import { Emitter } from './emitter';
-import { portConflict, transportFor } from './serialTransport';
+import { isBusLink, portConflict, transportFor } from './serialTransport';
 import { getDriver } from '../modules';
 import { detectDriver } from '../modules';
-import { probeModbus, probeName, recognises } from './probe';
+import { probeBus, probeName, recognises } from './probe';
 import { CameraModule, type MediaOut } from '../camera/camera';
 import { mediaStore } from '../camera/mediaStore';
 import type { SerialLink, Transport } from './types';
@@ -350,16 +350,16 @@ export class App {
       let transport: Transport | undefined;
       if (s.sim) {
         transport = getDriver(s.model).simulate();
-      } else if (s.link?.protocol === 'modbus') {
-        // Modbus pumps on one cable share a port and have no name: ask each candidate port whether a
-        // pump answers at this card's address. The port may already be used by another pump's card.
+      } else if (s.link && isBusLink(s.link)) {
+        // Bus pumps (Modbus, Keyto) on one cable share a port and have no name: ask each candidate port
+        // whether a pump answers at this card's address. The port may already be used by another pump's card.
         const candidates = ports.filter((p) => {
           const i = p.getInfo();
           return i.usbVendorId === s.usbVendorId && i.usbProductId === s.usbProductId && !this.portOwner(p, s.link);
         });
         for (const port of candidates) {
           try {
-            await probeModbus(port, s.link);
+            await probeBus(port, s.link);
             transport = transportFor(port, s.link);
             break;
           } catch {

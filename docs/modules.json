@@ -189,6 +189,38 @@
       "lastFeatureReview": "2026-11-06"
     },
     {
+      "id": "aiiboom-sp30",
+      "name": "Aiiboom SP30-S6-01 syringe pump (30 mm, 6-port shear valve)",
+      "kind": "Syringe pump",
+      "status": "driver-ready",
+      "driver": "src/modules/aiiboom-sp30/module.ts",
+      "notes": "docs/manuals/aiiboom-sp30/notes.md",
+      "identifiesAs": "",
+      "connection": "RS-485 (or RS-232) on a DB15, Keyto OEM protocol (9600 8N1, address 1–15 by DIP switch) via USB–RS-485 adapter; 24 V DC ≥ 2 A on the same DB15",
+      "buy": "Aiiboom (aiiboom.com), P/N 806010005",
+      "documents": [
+        {
+          "title": "5A33 Series Syringe Pump Operator's Manual (Keyto; used for the Aiiboom SP30, which has no published manual)",
+          "docNo": "G-5AXX-007",
+          "edition": "1.3 (2023-09-21)",
+          "language": "EN",
+          "pages": 53,
+          "interfacePages": "10-12, 15-33, 38-44",
+          "file": "Keyto-5A33-Syringe-Pump-Operating-Manual.pdf",
+          "url": "https://en.keyto.com/uploads/file/20250813/129a7608c1aea6220a35a9412bfc9b55.pdf",
+          "sha256": "e91c31a658c440e01850a85762d7de1b63364077852c18348d1128bc954377c4",
+          "retrieved": "2026-12-09"
+        }
+      ],
+      "watch": [
+        "https://www.aiiboom.com/syringe-pumps/1081.html",
+        "https://www.aiiboom.com/download/",
+        "https://en.keyto.com/products/sampling-pump/syringe-pump/with-rotary-valve-5a33.html",
+        "search: Aiiboom SP30 syringe pump manual"
+      ],
+      "lastFeatureReview": "2026-12-09"
+    },
+    {
       "id": "usb-camera",
       "name": "USB camera (UVC webcam)",
       "kind": "Camera",

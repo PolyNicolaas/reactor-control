@@ -42,7 +42,7 @@ export async function probeName(
   let fallback: ProbeResult | undefined;
   const protocols = prefer ? [prefer, ...PROTOCOLS.filter((p) => p !== prefer)] : PROTOCOLS;
   const order = [
-    ...(first && first.protocol !== 'modbus' ? [{ label: 'saved setting', link: first }] : []),
+    ...(first && !protocolOf(first).bus ? [{ label: 'saved setting', link: first }] : []),
     ...protocols.flatMap((p) => p.probes),
   ];
   for (const p of order) {
@@ -81,10 +81,11 @@ export async function probeName(
 }
 
 /**
- * Is a Modbus unit answering at this address? Modbus units have no name: any proper reply to the
- * protocol's identify read (R1001) counts. Returns the reply; throws with a readable reason.
+ * Is a bus unit (Modbus pump, Keyto syringe pump) answering at this address? Such units have no name:
+ * any proper reply to the protocol's identify command (R1001, ?23) counts. Returns the reply; throws
+ * with a readable reason.
  */
-export async function probeModbus(port: SerialPort, link: SerialLink): Promise<string> {
+export async function probeBus(port: SerialPort, link: SerialLink): Promise<string> {
   const t = transportFor(port, link, 600);
   try {
     await t.open();
@@ -93,3 +94,6 @@ export async function probeModbus(port: SerialPort, link: SerialLink): Promise<s
     await t.close();
   }
 }
+
+/** Older name, kept for existing callers and tests. */
+export const probeModbus = probeBus;

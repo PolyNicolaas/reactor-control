@@ -275,8 +275,17 @@ export interface DeviceDriver {
   protocol?: Protocol;
   /** Sent once after identifying, before polling (e.g. enable per-channel addressing). */
   initCommands?: string[];
-  /** Build the write for a setpoint; default "<cmd> <value>". */
-  formatSetpoint?(sp: SetpointSpec, value: number): string;
+  /**
+   * Build the write for a setpoint; default "<cmd> <value>". `ctx` gives the unit's safety settings and
+   * what was last set from the page, for units whose commands are in other units than the card's
+   * (the syringe pump: mL on the card, plunger increments on the wire, and the rate sent with every move).
+   * May throw with a readable message.
+   */
+  formatSetpoint?(sp: SetpointSpec, value: number, ctx: SetpointContext): string;
+  /** Turn a setpoint's read-back reply (parsed) into the card's unit; default: as read. */
+  readSetpoint?(sp: SetpointSpec, raw: number, set: Record<string, number>): number;
+  /** Build a switch's command when it depends on settings (default: the spec's on/off strings). */
+  switchCommand?(sw: SwitchSpec, on: boolean, set: Record<string, number>): string;
   /**
    * Runs after every poll: compute derived readings, reconcile state. May edit the snapshot.
    * `set` is this unit's safety settings (defaults + the user's), e.g. a pump's mL per revolution.
@@ -293,12 +302,20 @@ export interface DeviceDriver {
   simulate(): Transport;
 }
 
+export interface SetpointContext {
+  /** This unit's safety settings (defaults + the user's). */
+  set: Record<string, number>;
+  /** Values last set from the page, by setpoint key. */
+  intended: Record<string, number | undefined>;
+  snapshot: DeviceSnapshot;
+}
+
 /** Serial settings that actually work for one unit (may differ from the driver default). */
 export interface SerialLink {
   options: SerialOptions;
   lineEnd: string;
-  protocol?: 'namur' | 'ismatec' | 'modbus'; // absent in pages saved before the pump was added = namur
-  /** Modbus only: the unit's address on the RS-485 bus (1–32). Several units can share one port. */
+  protocol?: 'namur' | 'ismatec' | 'modbus' | 'keyto'; // absent in pages saved before the pump was added = namur
+  /** Bus protocols (Modbus 1–32, Keyto 1–15): the unit's address on the cable. Several units can share one port. */
   address?: number;
 }
 

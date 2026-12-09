@@ -267,7 +267,8 @@ export class DeviceInstance {
     }
     for (const sp of this.driver.setpoints) {
       if (!sp.readCmd || !this.polling) continue;
-      const v = await read(sp.readCmd);
+      const raw = await read(sp.readCmd);
+      const v = raw === undefined || !this.driver.readSetpoint ? raw : this.driver.readSetpoint(sp, raw, this.safetyValues());
       this.snapshot.setpoints[sp.key] = v;
       const want = this.pending[sp.key];
       if (want !== undefined && v !== undefined && Math.abs(v - want) <= Math.max(sp.tolerance, (sp.toleranceRel ?? 0) * Math.abs(want))) {
@@ -660,7 +661,8 @@ export class DeviceInstance {
     this.lastWrite[key] = Date.now();
     this.changed.emit(this);
     try {
-      await this.send(this.driver.formatSetpoint ? this.driver.formatSetpoint(sp, v) : `${sp.cmd} ${v}`);
+      const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
+      await this.send(this.driver.formatSetpoint ? this.driver.formatSetpoint(sp, v, ctx) : `${sp.cmd} ${v}`);
     } catch (e) {
       delete this.pending[key];
       this.changed.emit(this);
@@ -676,7 +678,7 @@ export class DeviceInstance {
       const lock = this.lockedBy(key);
       if (lock) throw new Error(`${sw.label} is locked out by a safety stop: ${lock}. Reset it on the card first.`);
     }
-    await this.send(on ? sw.on : sw.off);
+    await this.send(this.driver.switchCommand ? this.driver.switchCommand(sw, on, this.safetyValues()) : on ? sw.on : sw.off);
     if (on && !this.snapshot.switches[key]) this.switchedOnAt[key] = Date.now();
     this.snapshot.switches[key] = on;
     this.changed.emit(this);

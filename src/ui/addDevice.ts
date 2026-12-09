@@ -2,8 +2,8 @@ import { savedSafety } from '../core/app';
 import type { App, SavedDevice } from '../core/app';
 import type { DeviceInstance } from '../core/device';
 import { describePort, serialSupported, transportFor } from '../core/serialTransport';
-import { MODBUS_LINK, NAMUR } from '../core/protocol';
-import { probeModbus, probeName, recognises, type ProbeResult } from '../core/probe';
+import { NAMUR } from '../core/protocol';
+import { probeBus, probeName, recognises, type ProbeResult } from '../core/probe';
 import { detectDriver, drivers, getDriver } from '../modules';
 import { h, openDialog, toast } from './dom';
 import type { DeviceDriver, SerialLink } from '../core/types';
@@ -17,11 +17,21 @@ export function openAddDevice(app: App): void {
       ...drivers.map((d) => h('option', { value: d.model }, `${d.displayName} — ${d.kind}`)),
     ) as HTMLSelectElement;
     const label = h('input', { type: 'text', placeholder: 'e.g. Hotplate, Overhead stirrer' }) as HTMLInputElement;
-    // Modbus units (Innofluid pumps) share one RS-485 cable and are told apart by address.
+    // Bus units (Innofluid Modbus pumps, Keyto-type syringe pumps) can share one cable and are told
+    // apart by an address the user enters; the protocol says its range and what to call it.
     const address = h('input', { type: 'number', min: '1', max: '32', step: '1', value: '1' }) as HTMLInputElement;
-    const addressRow = h('label', { hidden: true }, 'Pump address on the RS-485 cable (Slave No. on the pump, 1–32)', address);
-    const isModbus = () => model.value !== 'auto' && getDriver(model.value).protocol?.id === 'modbus';
-    model.addEventListener('change', () => (addressRow.hidden = !isModbus()));
+    const addressText = h('span', {}, '');
+    const addressRow = h('label', { hidden: true }, addressText, address);
+    const busOf = () => (model.value === 'auto' ? undefined : getDriver(model.value).protocol?.bus);
+    model.addEventListener('change', () => {
+      const bus = busOf();
+      addressRow.hidden = !bus;
+      if (bus) {
+        addressText.textContent = bus.label;
+        address.min = String(bus.min);
+        address.max = String(bus.max);
+      }
+    });
     const useSim = h('input', { type: 'checkbox' }) as HTMLInputElement;
     if (!serialSupported()) useSim.checked = true;
     const resetLabel = () => (go.textContent = useSim.checked ? 'Add simulated device' : 'Choose port and connect');
@@ -42,21 +52,22 @@ export function openAddDevice(app: App): void {
           close(true);
           return;
         }
-        if (isModbus()) {
+        const bus = busOf();
+        if (bus) {
           const a = Number(address.value);
-          if (!Number.isInteger(a) || a < 1 || a > 32) throw new Error('The pump address is a whole number from 1 to 32 (the pump\'s Slave No.).');
-          const link = MODBUS_LINK(a);
+          if (!Number.isInteger(a) || a < bus.min || a > bus.max) throw new Error(`The pump address is a whole number from ${bus.min} to ${bus.max}.`);
+          const link = bus.link(a);
           // requestPort must run straight from the click. A port already used by other pumps on the same
           // cable is fine: pumps share it, as long as the address differs.
           const port = await navigator.serial.requestPort();
           const owner = app.portOwner(port, link);
-          if (owner) throw new Error(`"${owner.label}" already uses address ${a} on this cable. Give each pump its own Slave No. on the pump and enter that here.`);
+          if (owner) throw new Error(`"${owner.label}" already uses address ${a} on this cable. Give each pump its own address on the pump and enter that here.`);
           go.disabled = true;
           go.textContent = `Asking pump ${a}…`;
           try {
-            await probeModbus(port, link);
+            await probeBus(port, link);
           } catch (x) {
-            throw new Error(`No pump answered at address ${a} on ${describePort(port)} (${(x as Error).message}). On the pump: RS485 selected, 9600 baud, Slave No. ${a}, communication ON, and the main screen showing. Then check A/B wiring (see the module's RS-485 guide).`);
+            throw new Error(`No pump answered at address ${a} on ${describePort(port)} (${(x as Error).message}). ${bus.noReply(a)}`);
           }
           const drv = getDriver(model.value);
           await app.addDevice({ model: drv.model, label: label.value.trim() || drv.kind, transport: transportFor(port, link), link });
@@ -161,7 +172,7 @@ export async function reconnectSaved(app: App, s: SavedDevice): Promise<void> {
 
 /** The driver's own serial settings, for units saved before their settings were probed. */
 function defaultLink(drv: DeviceDriver): SerialLink {
-  if (drv.protocol?.id === 'modbus') return MODBUS_LINK(1);
+  if (drv.protocol?.bus) return drv.protocol.bus.link(1);
   return { options: drv.serial, lineEnd: drv.lineEnd ?? '\r\n', protocol: (drv.protocol ?? NAMUR).id };
 }
 
