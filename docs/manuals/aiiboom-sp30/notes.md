@@ -62,11 +62,11 @@ Status: `manual` = documented, untested · `bench ✓ <date>, fw <version>` = tr
 
 ## Questions
 
-- [ ] Does the Aiiboom SP30 really use this DB15 pinout? (Ask Aiiboom; meter: are 9 and 10 joined, is 1 isolated from them?)
-- [ ] DIP switch: same bits, same address table? Factory position?
-- [ ] OEM protocol: framing, checksum and the REPEAT bit as described?
+- [x] DB15 pinout for power and RS-485: as Keyto (bench 2026-12-09).
+- [x] Address: rotary switch, position 0 = address 1 (bench 2026-12-09). F = self-test? (not tried)
+- [x] OEM framing and checksum (bench 2026-12-09). [ ] REPEAT bit.
 - [ ] Does the reply to `TR` carry a standing overload error (the app accepts any status for T)?
-- [ ] Status while initializing: busy throughout? Error 7 before the first initialization, in Q and in other replies?
+- [ ] Status while initializing: busy throughout? Error 7 before the first initialization? (Not in the `?23` reply: 0x60.)
 - [ ] `?2` after `V`: increments/s as written?
 - [ ] `B<n>` on the 6-port head; port numbering after `Z` with output port 6.
 - [ ] Reply time (the app waits 400 ms).
@@ -75,3 +75,19 @@ Status: `manual` = documented, untested · `bench ✓ <date>, fw <version>` = tr
 ## Bench log
 
 _Add dated entries: date, firmware (`?23`), command, exact reply, conclusion._
+
+**2026-12-09** — Raspberry Pi (hephaestus), USB–RS-485 adapter on /dev/ttyUSB0. Pump powered on DB15 pin 1 (+24 V) and
+9/10 (GND), RS-485 on 11 (A) and 12 (B), as the Keyto table: LED **blinks green** (normal). Address set with a
+**rotary switch** (the Keyto pump has DIP switches) at **0**. One `?23` (firmware query, moves nothing) per framing:
+
+| Baud | Framing | Sent | Reply |
+| --- | --- | --- | --- |
+| 9600 | OEM | `02 31 31 3F 32 33 03 3F` | `FF 02 30 60 53 50 33 30 53 58 48 30 2E 33 56 31 2E 32 2E 32 5F 53 54 44 5F 36 03 2D` = status 0x60 (idle, no error), `SP30SXH0.3V1.2.2_STD_6`, checksum correct |
+| 9600 | DT | `/1?23\r` | `/0` `` ` `` `SP30SXH0.3V1.2.2_STD_6` ETX CR LF |
+| 38400 | both | | no reply |
+
+Conclusions: pinout for power and RS-485 ✓; rotary position 0 = address 1 ✓; 9600 8N1 ✓; OEM framing and checksum ✓;
+firmware **SP30SXH0.3V1.2.2_STD_6**. Differs: a stray `FF` before the OEM reply (the transport skips bytes before
+STX); the pump answered DT right after OEM, so it did **not** lock to the first protocol (p. 43 says it would);
+status 0x60 with no error 7 before any initialization — so "not initialized" may not show in Q on this pump
+(then the app's *power-cycled → Drive off* check, which relies on error 7, does not fire; to check).

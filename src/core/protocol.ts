@@ -164,9 +164,9 @@ export const KEYTO: Protocol = {
   bus: {
     min: 1,
     max: 15,
-    label: 'Pump address (DIP switch position 0–E on the pump = address 1–15)',
+    label: 'Pump address (address switch position 0–E on the pump = address 1–15; our SP30 has a rotary switch)',
     link: KEYTO_LINK,
-    noReply: (a) => `Check: 24 V on DB15 pin 1 and ground on pins 9/10 (the pump's LED blinks when powered), RS-485 A to pin 11 and B to pin 12 (swap them if nothing answers), DIP address ${a - 1} for address ${a}, and 9600 baud. Power the pump off and on if another protocol was used since power-up (it locks to the first protocol it hears, manual p. 43).`,
+    noReply: (a) => `Check: 24 V on DB15 pin 1 and ground on pins 9/10 (the pump's LED blinks when powered), RS-485 A to pin 11 and B to pin 12 (swap them if nothing answers), address switch at ${(a - 1).toString(16).toUpperCase()} for address ${a}, and 9600 baud. Power the pump off and on if another protocol was used since power-up (it locks to the first protocol it hears, manual p. 43).`,
   },
 };
 

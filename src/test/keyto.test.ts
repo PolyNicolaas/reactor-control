@@ -30,6 +30,12 @@ describe('Keyto OEM frames (manual §3.5.2, PDF p. 39–40)', () => {
     expect(errorCode(0x4f)).toBe(15);
   });
 
+  it('decodes the reply of our Aiiboom SP30 on the bench (2026-12-09), after the stray 0xFF it sends first', () => {
+    const raw = 'FF 02 30 60 53 50 33 30 53 58 48 30 2E 33 56 31 2E 32 2E 32 5F 53 54 44 5F 36 03 2D'.split(' ').map((h) => parseInt(h, 16));
+    const frame = raw.slice(raw.indexOf(0x02)); // the bus drops bytes before STX
+    expect(decodeReply(frame)).toEqual({ status: 0x60, data: 'SP30SXH0.3V1.2.2_STD_6' });
+  });
+
   it('refuses a write whose status carries an error, in words', () => {
     expect(() => KEYTO.checkAck('A300R', 'S103')).toThrow(/not initialized/);
     expect(() => KEYTO.checkAck('A300R', 'S79')).toThrow(/busy/);

@@ -32,11 +32,15 @@ in that manual; whether our Aiiboom pump does the same is checked on the bench, 
 and the power **−** are connected. Connect and disconnect the DB15 with the power off (p. 9, p. 10). The pump's
 LED blinks when it has power (Q&A 1, p. 43). If nothing answers, swap A and B first.
 
-**Address**: DIP switch bits 5–8 (p. 11). All OFF = position 0 = **address 1**; position n = address n + 1.
-Position F is self-test: do not use it. DIP bit 2 = the 120 Ω RS-485 terminator (on for the last unit on a cable).
+**Address**: our SP30 has a **rotary switch** (0–F), where the Keyto pump has DIP switches (p. 11). Position 0 =
+**address 1** (bench ✓ 2026-12-09); position n = address n + 1. Position F is self-test on Keyto pumps: do not use it.
 
-**Our pinout is not confirmed for the Aiiboom pump.** Check that it has a DB15 and, if Aiiboom answers our
-question, compare their pin list with this one before applying 24 V.
+**Bench, 2026-12-09:** with 24 V on pins 1 and 9/10 and RS-485 on 11/12 the pump blinks green and answers `?23` at
+9600 baud in **both** OEM and DT framing with `SP30SXH0.3V1.2.2_STD_6`, status 0x60 (idle, no error). So the
+Keyto pinout and protocol hold for our pump. Its OEM reply starts with a stray `FF` byte; the transport drops
+anything before STX.
+
+Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the aux pins are not tried.
 
 ## How the app drives it, and why
 
