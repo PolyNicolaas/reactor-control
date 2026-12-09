@@ -16,8 +16,8 @@ the position query), is a table in `notes.md`.
 | --- | --- |
 | [`module.ts`](module.ts) | Readings from `Q ? ?6 ?2 ?28`; mL ↔ increments; `planTransfer` builds a dose or purge as one looped command; `switchCommand` builds the initialization, the dose and the purge from settings and local setpoints; `derive` ends a job when the pump is idle |
 | [`safety.ts`](safety.ts) | Six rules, including one that holds the plumbing (syringe size, flask and waste ports) |
-| [`constants.ts`](constants.ts) | Stroke (3000 increments), speed pulses per stroke (12,000), V range: shared by the module and its rules |
-| [`sim.ts`](sim.ts) | A pump that answers real OEM frames: moves at V/4 increments/s (with a `timeScale` for tests), refuses `N` before `Z` and `?0`, loops (`g…G`), pauses (`M`), speed changes inside a job, refuses a move while moving, overload fault |
+| [`constants.ts`](constants.ts) | Stroke (3000 increments), V per stroke in N0 (3000, D71; the maker's 12,000 is for N2), V range: shared by the module and its rules |
+| [`sim.ts`](sim.ts) | A pump that answers real OEM frames: moves at V increments/s in N0 (`speedFactor` fakes a wrong scale, `timeScale` a faster clock), refuses `N` before `Z` and `?0`, loops (`g…G`), pauses (`M`), speed changes inside a job, refuses a move while moving, overload fault |
 | [`../../ui/views/rotaryValve.ts`](../../ui/views/rotaryValve.ts) | The valve picture on the card (`views` in the driver) |
 | [`aiiboom-sp30.test.ts`](aiiboom-sp30.test.ts) | Driver against the simulator; every rule, tripping and not |
 | [`../../core/keyto.ts`](../../core/keyto.ts) | The protocol: frames, checksum, sequence and REPEAT bit, one bus per port |
@@ -68,9 +68,11 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
   (`A1500`, p. 24). Raise it to draw in through the valve's current port, lower it to push out.
 - **Every move carries its rate** (`V<pulses/s>A<pos>R`): initializing resets the pump's speed to its default
   (1400 pulses/s = 35 mL/min on a 5 mL syringe, p. 26). The card refuses a move until a rate is set.
-  **V counts 12,000 pulses per full stroke** (p. 22; FlowPro, measured by the maker), not the 3000 position
-  increments: V = mL/min ÷ 60 × 12000 ÷ syringe mL. The pump takes 5–6000 pulses/s (p. 26), so a syringe runs
-  0.025 × to 30 × its size per minute. (Before D70 the app used 3000 and ran every rate 4× too slow.)
+  **In N0, V counts the 3000 position increments per stroke**: V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71). The
+  maker's 12,000 pulses per stroke (p. 22, FlowPro) was measured in N2; used in N0 (D70) it ran our pump about
+  4× faster than set. The pump takes V 5–6000 (p. 26), so a syringe runs 0.1 × to 120 × its size per minute.
+  **Speed check** on the card = measured plunger speed ÷ the rate V stands for (median of clean polls while it
+  moves): ×1.00 means the scale is right; anything else, tell us before dosing.
 - **Valve port = `B<n>R`**, the shortest path to port n (p. 28). Note a rotary valve passes other ports on the way.
 - **One move at a time.** The pump refuses a move while one runs (error 15, Keyto p. 44); the card shows that refusal.
   Nothing is queued on the pump by the app.
@@ -86,8 +88,8 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 | Section | What is there |
 | --- | --- |
 | **Dose** | *Dose* switch, *Zero counters* button · Dosed, Left, Added to flask · *Dose* (mL), *Dose rate*, *Fill rate* (kept by the app, sent with the job) |
-| **Purge** | *Purge* switch · *Purge volume* (mL) |
-| **Syringe** | *Drive* switch (initialize / stop), *Empty to waste* button (`B<waste>M1500V<fill>A0R`) · In syringe, Flow · *Syringe volume* (manual plunger position) · the safety rules |
+| **Purge** | *Purge* switch · Purged, Left (mL pushed out of the waste port since Purge was switched on) · *Purge volume* (mL) |
+| **Syringe** | *Drive* switch (initialize / stop), *Empty to waste* button (`B<waste>M1500V<fill>A0R`) · Speed check, In syringe, Flow · *Syringe volume* (manual plunger position) · the safety rules |
 | **Valve** | Valve port · *Valve port* setpoint · the valve picture (tap a port to turn the valve) |
 
 - **Purge** primes the reagent line and the syringe: it draws from the reagent port and pushes to the waste port at the fill
@@ -99,7 +101,7 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
   Switching it off sends `TR`. `G0` would loop forever and is never sent (tested).
 - Both need Drive on (initialized) and an empty syringe (*Empty to waste* does that), and refuse while another job or move runs.
 - **Syringe size must be entered** (Safety → Ports and syringe): the pump cannot report it. Until then nothing moves
-  and volumes show —. Our bench syringe is 0.5 mL (500 µL), which runs 0.0125–15 mL/min.
+  and volumes show —. Our bench syringe is 0.5 mL (500 µL), which runs 0.05–60 mL/min.
 - The rate and volume limits are choices for the reaction, not pump settings; set them per reaction.
 
 ## Safety rules
@@ -115,6 +117,6 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 
 ## Still to check on the bench
 
-See [`notes.md`](../../../docs/manuals/aiiboom-sp30/notes.md): a full stroke takes 12,000 ÷ V seconds (time one),
+See [`notes.md`](../../../docs/manuals/aiiboom-sp30/notes.md): a full stroke takes 3000 ÷ V seconds and Speed check reads ×1.00,
 `?` reads 0 after emptying, `Z…N0R` is taken in one string, the REPEAT bit, whether the reply to `TR` carries a
 standing overload, port order on the head, the reply time, and what the status shows while initializing.
