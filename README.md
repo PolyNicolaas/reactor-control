@@ -99,6 +99,10 @@ Cards, polling, chart, STOP ALL, recording and the safety engine pick it up auto
 | `src/core/probe.ts` | Asks an unknown port what it is, trying each protocol's settings; checks a Modbus pump answers at its address |
 | `src/core/device.ts` | One unit: connect, polling, setpoints with read-back, switches, stop, release, the safety engine (rules, trips, reset) |
 | `src/core/app.ts` | Units on the page, saved page setup, 1 s sampler, always-on recording (D73) |
+| `src/core/program.ts` | Programs (D74): the `.reactor.json` format, units, a role's step entry, file checks |
+| `src/core/programRunner.ts` | Runs a program: roles → units, setup check, steps, ramps, doses, Hold/Resume/Skip/Stop |
+| `src/core/recordingToProgram.ts` | Turns a recording's changes into a program |
+| `src/ui/programPanel.ts` | The Program card: roles, step table and editor, files and list, run controls |
 | `src/core/runStore.ts` | Recordings kept in the browser (IndexedDB) as they are made: header + chunks; a reload carries on |
 | `src/modules/` | One folder per device module (`module.ts`, `safety.ts`, `sim.ts`, tests, README), `_template/`, `shared/` (NAMUR simulator base, safety test helpers, `innofluid/`: Modbus simulator, pump rules, RS-485 wiring guide), `index.ts` (the list of modules), [`README.md`](src/modules/README.md) (the guide) |
 | `src/camera/` | Camera module: live view, time-lapse, clip buffer and WebM clips, media storage (IndexedDB) |

@@ -113,6 +113,8 @@ export class App {
   readonly changed = new Emitter<void>();
   readonly sampled = new Emitter<Row>();
   readonly logged = new Emitter<DeviceEvent>();
+  /** Stop all was pressed (a running program stops too). */
+  readonly stoppedAll = new Emitter<void>();
   history: Row[] = [];
   /** Saved devices whose port is not available yet (shown as "Reconnect" cards). */
   missing: SavedDevice[] = [];
@@ -218,6 +220,7 @@ export class App {
     const res = await Promise.all(live.map(async (d) => ({ d, f: await d.stopAll() })));
     const failed = res.filter((r) => r.f.length).map((r) => `${r.d.label} (${r.f.join(', ')})`);
     const offline = this.devices.filter((d) => !d.connected).map((d) => d.label);
+    this.stoppedAll.emit();
     this.note(`Stop all pressed${failed.length ? ` — FAILED on ${failed.join('; ')}` : ''}${offline.length ? ` — not connected: ${offline.join(', ')}` : ''}`);
     return { failed, offline };
   }

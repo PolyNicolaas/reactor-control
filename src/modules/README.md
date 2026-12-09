@@ -206,6 +206,12 @@ trip, or the last statuses. `peer()` makes a fake partner module for `withPeer` 
   return several commands (sent in order; a later one refused as busy is retried for 3 s); `shownWhen(s)` shows
   the button only when it can be used (Pause only while running); `primary: 'warn' | 'go'` draws it as the
   card's main button; `lockedOutWith: '<switch>'` refuses it while a safety stop locks out that switch.
+- Programs (D74): on each function (`groups`), `kind` (what a program role it can fill: `hotplate`,
+  `overhead-stirrer`, `pump-channel`, `syringe-pump`…), `partOf` (a section that belongs to another function's role)
+  and `dose` (how "dose X mL at Y mL/min" works: `volume` if the unit doses by itself and ends a `doneText` switch,
+  else `counter`, a reading the app watches). On actions, `pauses` / `resumes` name the job switch a program Hold
+  pauses. On setpoints, `movesByItself` for values the unit changes as it works (a valve), so they are not logged as
+  changes made on the unit.
 - `hidden: true` on a setpoint — no row on the card (set another way, e.g. the SP30's valve port by tapping the
   picture); still polled, recorded and usable from the terminal.
 - `views: [{ kind, group }]` — a picture on the card in that function's section, drawn by `src/ui/views/` (the SP30's

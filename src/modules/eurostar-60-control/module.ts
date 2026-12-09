@@ -22,8 +22,8 @@ export const eurostar60: DeviceDriver = {
 
   // Functions: one card section each, and what a method addresses ("Stirrer › Stirring › Speed").
   groups: [
-    { key: 'stirring', label: 'Stirring' },
-    { key: 'temperature', label: 'Temperature' },
+    { key: 'stirring', label: 'Stirring', kind: 'overhead-stirrer' },
+    { key: 'temperature', label: 'Temperature', kind: 'thermometer' },
   ],
 
   // 2. Connection — serial settings and line end, straight from the manual.

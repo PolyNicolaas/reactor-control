@@ -41,7 +41,7 @@ export const labV1: DeviceDriver = {
   serial: { baudRate: 9600, dataBits: 8, parity: 'even', stopBits: 1, flowControl: 'none' },
   identify: (reply) => /^\d+(\.\d+)?$/.test(reply.trim()),
   provides: ['pump', 'dosing'],
-  groups: [{ key: 'ch1', label: 'Pump', channel: true }],
+  groups: [{ key: 'ch1', label: 'Pump', channel: true, kind: 'pump-channel', dose: { rate: 'flow', switch: 'run', counter: 'dispensed' } }],
   readings: [
     { key: 'flow', label: 'Flow', unit: 'mL/min', chart: true, primary: true, decimals: 3, group: 'ch1' },
     { key: 'dispensed', label: 'Dispensed', unit: 'mL', decimals: 2, group: 'ch1' },

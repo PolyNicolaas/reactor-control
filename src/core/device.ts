@@ -594,7 +594,7 @@ export class DeviceInstance {
     for (const sp of this.driver.setpoints) {
       const before = prevSetpoints[sp.key];
       const after = this.snapshot.setpoints[sp.key];
-      if (before === undefined || after === undefined) continue;
+      if (before === undefined || after === undefined || sp.movesByItself) continue;
       if (Math.abs(after - before) <= Math.max(sp.tolerance, (sp.toleranceRel ?? 0) * Math.abs(before))) continue;
       if (this.pending[sp.key] !== undefined || t - (this.lastWrite[sp.key] ?? 0) < 3000) continue; // our own write
       this.changes.emit(`${this.specLabel(sp).toLowerCase()} setpoint changed on the unit: ${before} → ${after} ${sp.unit}`);
