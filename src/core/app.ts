@@ -6,7 +6,8 @@ import { detectDriver } from '../modules';
 import { probeBus, probeName, recognises } from './probe';
 import { CameraModule, type MediaOut } from '../camera/camera';
 import { mediaStore } from '../camera/mediaStore';
-import type { SerialLink, Transport } from './types';
+import type { ChangeRecord, SerialLink, Transport } from './types';
+import { defaultRunStore, loadRun, type RunStore } from './runStore';
 
 export const DEVICE_COLORS = ['#2f7de1', '#e0742f', '#2fa66a', '#a64fd6', '#d23f6b', '#1f9fb0', '#b28a12', '#6d7a8a'];
 
@@ -77,9 +78,13 @@ export interface Note {
 export interface Run {
   startedAt: number;
   endedAt?: number;
+  /** Downloaded at least once (D73). */
+  downloaded?: boolean;
   rows: Row[];
   events: DeviceEvent[];
   notes: Note[];
+  /** Every change to a setpoint, switch or button, with who made it (D73). */
+  changes: ChangeRecord[];
   columns: Column[];
   devices: { id: string; label: string; model: string; nameReply: string }[];
   media: MediaItem[];
@@ -94,6 +99,10 @@ export function savedSafety(s: SavedDevice): Record<string, number> | undefined 
   return Object.keys(out).length ? out : undefined;
 }
 const HISTORY_MS = 60 * 60 * 1000;
+/** How often the recording is written to the browser's storage (D73). */
+export const FLUSH_MS = 5000;
+
+const headerOf = (run: Run) => ({ startedAt: run.startedAt, endedAt: run.endedAt, downloaded: run.downloaded, columns: run.columns, devices: run.devices, media: run.media });
 
 /** App state: devices on the page, a 1 s sampler for chart and recording, the event log. */
 export class App {
@@ -110,8 +119,13 @@ export class App {
   run?: Run;
   config: PageConfig = { name: 'Control page', devices: [], cameras: [] };
 
-  constructor() {
+  /** Where recordings are kept as they are made (D73). */
+  readonly store: RunStore;
+
+  constructor(store: RunStore = defaultRunStore()) {
+    this.store = store;
     setInterval(() => this.sample(), 1000);
+    setInterval(() => void this.flush(), FLUSH_MS);
   }
 
   // ----- devices -----
@@ -144,6 +158,7 @@ export class App {
     dev.changed.on(() => this.changed.emit());
     // Changes the unit shows by itself (stirring started, keypad setpoint change) count as changes.
     dev.changes.on((text) => this.change(`${dev.label}: ${text}`));
+    dev.acted.on((c) => this.run?.changes.push(c));
     dev.events.on((e) => {
       // Keep writes, errors and info; skip the once-a-second poll traffic and all replies.
       if (e.kind === 'rx' || (e.kind === 'tx' && dev.isPollCommand(e.text))) return;
@@ -151,6 +166,8 @@ export class App {
       this.logged.emit(e);
     });
     this.devices.push(dev);
+    // Recording is always on (D73): it starts with the first unit on the page.
+    if (!this.run) this.startRun(`Recording started: ${opts.label} added`);
     this.changed.emit();
     try {
       await dev.connect();
@@ -446,18 +463,111 @@ export class App {
     this.sampled.emit(row);
   }
 
-  /** The stopped recording not yet downloaded: its camera files are kept when a new recording starts. */
-  undownloaded?: Run;
+  /** The recording before the current one: kept (with its camera files) until the next new recording. */
+  previous?: Run;
 
-  startRun(): void {
-    this.run = { startedAt: Date.now(), rows: [], events: [], notes: [], columns: [], devices: [], media: [] };
+  /**
+   * Start a recording. Always on (D73): the first unit on the page starts one, and "New recording" ends the
+   * current one (kept as the previous recording) and starts the next. Older recordings are deleted.
+   */
+  startRun(why = 'Recording started'): void {
+    this.run = { startedAt: Date.now(), rows: [], events: [], notes: [], changes: [], columns: [], devices: [], media: [] };
+    this.flushed = { rows: 0, events: 0, notes: 0, changes: 0, seq: 0 };
     this.refreshRunColumns();
-    void mediaStore.clearExcept(new Set((this.undownloaded?.media ?? []).map((m) => m.key))).catch(() => {});
+    void mediaStore.clearExcept(new Set((this.previous?.media ?? []).map((m) => m.key))).catch(() => {});
+    void this.pruneStore().catch(() => {});
     for (const cam of this.cameras) {
       this.addRunCamera(cam);
       cam.startRecording();
     }
-    this.note('Recording started');
+    this.note(why);
+    this.changed.emit();
+    void this.flush();
+  }
+
+  /** End the current recording (kept as the previous one) and start a new one. */
+  async newRun(): Promise<void> {
+    await this.stopRun();
+    this.startRun('New recording started');
+  }
+
+  // ----- keeping the recording in the browser as it is made (D73) -----
+
+  private flushed = { rows: 0, events: 0, notes: 0, changes: 0, seq: 0 };
+  private flushing?: Promise<void>;
+  /** When the recording was last written to the browser's storage, or the error that stopped it. */
+  saved: { at?: number; error?: string } = {};
+
+  /** Write what was added since the last save (one chunk) and the header. */
+  async flush(): Promise<void> {
+    if (this.flushing) return this.flushing;
+    const run = this.run;
+    if (!run) return;
+    this.flushing = (async () => {
+      const f = this.flushed;
+      const chunk = {
+        startedAt: run.startedAt,
+        seq: f.seq,
+        rows: run.rows.slice(f.rows),
+        events: run.events.slice(f.events),
+        notes: run.notes.slice(f.notes),
+        changes: run.changes.slice(f.changes),
+      };
+      try {
+        if (chunk.rows.length || chunk.events.length || chunk.notes.length || chunk.changes.length) {
+          await this.store.putChunk(chunk);
+          if (this.run === run) this.flushed = { rows: f.rows + chunk.rows.length, events: f.events + chunk.events.length, notes: f.notes + chunk.notes.length, changes: f.changes + chunk.changes.length, seq: f.seq + 1 };
+        }
+        await this.store.putHeader(headerOf(run));
+        this.saved = { at: Date.now() };
+      } catch (e) {
+        this.saved = { error: (e as Error).message };
+      }
+    })();
+    try {
+      await this.flushing;
+    } finally {
+      this.flushing = undefined;
+    }
+  }
+
+  /** Delete every kept recording except the current and the previous one. */
+  private async pruneStore(): Promise<void> {
+    const keep = new Set([this.run?.startedAt, this.previous?.startedAt]);
+    for (const h of await this.store.headers()) if (!keep.has(h.startedAt)) await this.store.remove(h.startedAt);
+  }
+
+  /**
+   * After a reload: carry on with the recording that was open (a note marks the gap) and bring back the
+   * previous one, so both can still be downloaded. Call before restore().
+   */
+  async resumeRecording(): Promise<boolean> {
+    let headers;
+    try {
+      headers = (await this.store.headers()).sort((a, b) => b.startedAt - a.startedAt);
+    } catch {
+      return false;
+    }
+    const open = headers.find((h) => h.endedAt === undefined);
+    const prev = headers.find((h) => h !== open && h.endedAt !== undefined);
+    if (prev) this.previous = await loadRun(this.store, prev);
+    if (!open) return false;
+    const run = await loadRun(this.store, open);
+    this.run = run;
+    // The chart's last hour comes back too.
+    this.history = run.rows.filter((r) => r.t > Date.now() - HISTORY_MS);
+    this.flushed = { rows: run.rows.length, events: run.events.length, notes: run.notes.length, changes: run.changes.length, seq: (await this.store.chunks(run.startedAt)).length };
+    const last = Math.max(run.rows.at(-1)?.t ?? run.startedAt, run.notes.at(-1)?.t ?? 0);
+    this.note(`Page reloaded: recording continues (nothing recorded for ${Math.round((Date.now() - last) / 1000)} s)`);
+    for (const cam of this.cameras) cam.startRecording();
+    this.changed.emit();
+    return true;
+  }
+
+  /** Mark a recording as downloaded (kept anyway until it is two recordings old). */
+  markDownloaded(run: Run): void {
+    run.downloaded = true;
+    if (run !== this.run) void this.store.putHeader(headerOf(run)).catch(() => {});
     this.changed.emit();
   }
 
@@ -479,8 +589,9 @@ export class App {
     // Cameras finish the clip they are capturing before the run closes.
     await Promise.all(this.cameras.map((c) => c.stopRecording()));
     run.endedAt = Date.now();
+    await this.flush();
     this.run = undefined;
-    this.undownloaded = run;
+    this.previous = run;
     this.changed.emit();
     return run;
   }

@@ -98,7 +98,8 @@ Cards, polling, chart, STOP ALL, recording and the safety engine pick it up auto
 | `src/core/serialTransport.ts` | Web Serial: one command in flight, line and one-character replies, timeouts, dropping late replies |
 | `src/core/probe.ts` | Asks an unknown port what it is, trying each protocol's settings; checks a Modbus pump answers at its address |
 | `src/core/device.ts` | One unit: connect, polling, setpoints with read-back, switches, stop, release, the safety engine (rules, trips, reset) |
-| `src/core/app.ts` | Units on the page, saved page setup, 1 s sampler, recording |
+| `src/core/app.ts` | Units on the page, saved page setup, 1 s sampler, always-on recording (D73) |
+| `src/core/runStore.ts` | Recordings kept in the browser (IndexedDB) as they are made: header + chunks; a reload carries on |
 | `src/modules/` | One folder per device module (`module.ts`, `safety.ts`, `sim.ts`, tests, README), `_template/`, `shared/` (NAMUR simulator base, safety test helpers, `innofluid/`: Modbus simulator, pump rules, RS-485 wiring guide), `index.ts` (the list of modules), [`README.md`](src/modules/README.md) (the guide) |
 | `src/camera/` | Camera module: live view, time-lapse, clip buffer and WebM clips, media storage (IndexedDB) |
 | `src/ui/` | Cards (devices, cameras), add device/camera, chart, bench terminal, CSV and zip export |

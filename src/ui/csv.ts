@@ -25,6 +25,19 @@ export function eventsCsv(run: Run): string {
   return ['time_iso,elapsed_s,device,kind,text', ...rows.map((r) => [stamp(r.t), ((r.t - run.startedAt) / 1000).toFixed(1), esc(r.device), r.kind, esc(r.text)].join(','))].join('\n');
 }
 
+/**
+ * Every change to a setpoint, switch or button, one per line, with who made it (D73): person, program, unit
+ * (keypad, a job ending by itself) or safety (a safety stop). What "Save as program" is built from.
+ */
+export function changesCsv(run: Run): string {
+  const label = (id: string) => run.devices.find((d) => d.id === id)?.label ?? id;
+  const lines = ['time_iso,elapsed_s,device,function,kind,key,value,source,text'];
+  for (const c of run.changes ?? []) {
+    lines.push([stamp(c.t), ((c.t - run.startedAt) / 1000).toFixed(1), esc(label(c.deviceId)), c.fn ?? '', c.kind, c.key, c.value === undefined ? '' : String(c.value), c.source, esc(c.text)].join(','));
+  }
+  return lines.join('\n');
+}
+
 export function runFileStem(run: Run): string {
   const d = new Date(run.startedAt);
   const p = (n: number) => String(n).padStart(2, '0');
