@@ -201,6 +201,8 @@ trip, or the last statuses. `peer()` makes a fake partner module for `withPeer` 
 - Bus units (several on one port, chosen by address in Add device): give the protocol a `bus` (see `MODBUS` and `KEYTO` in `core/protocol.ts`).
 - `local: true` on a setpoint — a value the app keeps and sends inside another command (the SP30's dose and rates).
 - `doneText` on a switch — the unit ends it by itself when the job is done (the SP30's Dose, Purge); logged as that text.
+- `actions: [...]` — one-off buttons in a function's header: send one command and/or change the app's values
+  (the SP30's *Empty to waste*, *Zero counters*); `blockedBy` switches refuse them while a job runs.
 - `views: [{ kind, group }]` — a picture on the card in that function's section, drawn by `src/ui/views/` (the SP30's
   rotary valve). Add a new kind there and in `types.ts`.
 - `watchdog` — documented unit watchdog, used once bench-tested.

@@ -175,7 +175,8 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
     d.switches.some((sw) => fnOf(sw.group) === k) ||
     rules.some((r) => ruleFn(r) === k) ||
     cautionSpecs.some((c) => fnOf(c.group) === k) ||
-    (d.views ?? []).some((v) => fnOf(v.group) === k);
+    (d.views ?? []).some((v) => fnOf(v.group) === k) ||
+    (d.actions ?? []).some((a) => fnOf(a.group) === k);
   if (inFn(restKey)) fnDefs.push({ key: restKey, label: fnDefs.length ? 'Unit' : d.kind });
   const firstFn = fnDefs.find((f) => inFn(f.key))?.key;
   const sectionUpdates: (() => void)[] = [];
@@ -183,7 +184,22 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
   const sections = fnDefs.filter((f) => inFn(f.key)).map((f) => {
     const title = h('span', { class: 'fn-title' }, dev.groupLabel(f.key) ?? f.label);
     groupTitleEls[f.key] = title;
-    const sws = d.switches.filter((sw) => fnOf(sw.group) === f.key).map(switchFor);
+    const sws = [
+      ...d.switches.filter((sw) => fnOf(sw.group) === f.key).map(switchFor),
+      ...(d.actions ?? []).filter((a) => fnOf(a.group) === f.key).map((a) =>
+        h('button', {
+          class: 'action', type: 'button',
+          onclick: async () => {
+            if (a.confirm && !confirm(a.confirm)) return;
+            try {
+              await dev.runAction(a.key);
+              toast(a.logText);
+            } catch (e) {
+              toast((e as Error).message, 'error');
+            }
+          },
+        }, a.label)),
+    ];
     const tiles = shownReadings.filter((r) => fnOf(r.group) === f.key).map(tileFor);
     const sps = d.setpoints.filter((sp) => fnOf(sp.group) === f.key).map(spRowFor);
     const rb = rulesBlock(app, dev, rules.filter((r) => ruleFn(r) === f.key));

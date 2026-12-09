@@ -448,7 +448,7 @@ p.hot-badge { display: inline-block; margin: 4px 0; }
 .fn.is-on .fn-head .dot { background: var(--good); }
 .fn.is-tripped .fn-head .dot { background: var(--bad); }
 .fn-title { font-weight: 700; font-size: 15px; flex: 1; }
-.fn-switches { display: flex; gap: 6px; }
+.fn-switches { display: flex; gap: 6px; flex-wrap: wrap; }
 .fn-switches .switch { min-height: 40px; padding: 0 16px; }
 .fn .tiles { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
 .fn .tile.primary { grid-column: span 2; }
@@ -639,3 +639,5 @@ p.hot-badge { display: inline-block; margin: 4px 0; }
 main > *, .panels > *, .chart, .lanes, .lane, .lane-plot { min-width: 0; }
 .lane-plot { overflow: hidden; }
 .caution table { display: block; max-width: 100%; overflow-x: auto; }
+
+.device-panel .fn-switches .action { min-height: 36px; padding: 0 12px; font-size: 13px; font-weight: 600; }

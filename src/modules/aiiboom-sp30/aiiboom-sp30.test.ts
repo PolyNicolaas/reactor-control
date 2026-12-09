@@ -177,6 +177,36 @@ describe('SP30 driver against the simulator (real OEM frames)', () => {
     await dev.disconnect(false);
   });
 
+  it('Empty to waste pushes the syringe out of the waste port; Zero counters sets Dosed and Added to flask to 0', { timeout: 15000 }, async () => {
+    const { dev, slave, sent } = await connect();
+    dev.setSafetySetting('rateMax', 600);
+    await expect(dev.runAction('empty')).rejects.toThrow(/Drive on first/);
+    await dev.setSwitch('drive', true);
+    await until(() => slave.initialized && !slave.busy && dev.snapshot.values.busy === 0);
+    await expect(dev.runAction('empty')).rejects.toThrow(/Set a Fill rate first/);
+    await dev.setSetpoint('fillRate', 600);
+    await dev.setSetpoint('doseRate', 600);
+    await dev.setSetpoint('port', 1); // flask
+    await until(() => dev.snapshot.values.port === 1 && dev.snapshot.values.busy === 0);
+    await dev.setSetpoint('volume', 2);
+    await until(() => dev.snapshot.values.pos === 1200 && dev.snapshot.values.busy === 0);
+    await dev.setSetpoint('volume', 1); // 1 mL into the flask
+    await until(() => dev.snapshot.values.pos === 600 && dev.snapshot.values.busy === 0);
+    await wait(250);
+    expect(dev.snapshot.values.dispensed).toBeCloseTo(1, 2);
+    await dev.runAction('empty');
+    expect(sent.slice(-1)[0]).toBe('B6M1500V6000A0R');
+    expect(await until(() => slave.pos === 0 && slave.port === 6 && dev.snapshot.values.pos === 0, 6000)).toBe(true);
+    expect(slave.pushedOut.filter(([p]) => p === 6).reduce((t, [, n]) => t + n, 0)).toBe(600);
+    expect(dev.snapshot.values.dispensed).toBeCloseTo(1, 2); // the rest went to waste, not the flask
+    await dev.runAction('zero');
+    expect(dev.snapshot.values.dispensed).toBe(0);
+    await wait(250);
+    expect(dev.snapshot.values.dispensed).toBe(0);
+    expect(dev.snapshot.values.doseDone).toBe(0);
+    await dev.disconnect(false);
+  });
+
   it('a move sent while the pump is still moving is refused with the pump\'s reason', async () => {
     const { dev, slave } = await connect();
     await dev.setSwitch('drive', true);
