@@ -236,6 +236,26 @@ export interface CautionList {
   cap?: { setting: string; margin: number; label(v: number): string };
 }
 
+/** Who made a change: a person (card, terminal), a program step, the unit itself (keypad, a job ending), a safety stop. */
+export type ChangeSource = 'person' | 'program' | 'unit' | 'safety';
+
+/**
+ * One change to a unit, in a form a program can be built from (D73): which function, which setpoint, switch
+ * or button, the new value, and who made it. Recorded with every recording (changes.csv).
+ */
+export interface ChangeRecord {
+  t: number;
+  deviceId: string;
+  /** Function (card section) the setpoint, switch or button belongs to. */
+  fn?: string;
+  kind: 'setpoint' | 'switch' | 'action';
+  key: string;
+  /** Setpoint value; 1 / 0 for a switch; none for a button. */
+  value?: number;
+  source: ChangeSource;
+  text: string;
+}
+
 export type DeviceStatus = 'Safety stop' | 'Idle' | 'Heating' | 'At temp' | 'Stirring' | 'Pumping' | 'Paused' | 'No reply' | 'Disconnected' | 'Connecting';
 
 export interface DeviceSnapshot {

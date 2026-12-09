@@ -1,7 +1,7 @@
 import { Emitter } from './emitter';
 import { sleep } from './serialTransport';
 import { NAMUR, type Protocol } from './protocol';
-import { parseNumber, type PeerView, type RuleContext, type RuleStatus, type Sample, type SafetyRule, type SetpointSpec, type Tracking, type SerialLink, type DeviceDriver, type DeviceSnapshot, type DeviceStatus, type Transport } from './types';
+import { parseNumber, type PeerView, type RuleContext, type RuleStatus, type Sample, type SafetyRule, type SetpointSpec, type Tracking, type SerialLink, type DeviceDriver, type DeviceSnapshot, type DeviceStatus, type Transport, type ChangeRecord, type ChangeSource } from './types';
 
 export interface DeviceEvent {
   t: number;              // epoch ms
@@ -27,6 +27,8 @@ export class DeviceInstance {
    * device label, e.g. "stirring started (speed 210 rpm)".
    */
   readonly changes = new Emitter<string>();
+  /** Every change to a setpoint, switch or button, with who made it (D73): what a recording turns into a program. */
+  readonly acted = new Emitter<ChangeRecord>();
   private active: Record<string, boolean | undefined> = {};
   /** Value last applied from this page per setpoint (the unit may drop it, e.g. on start). */
   intended: Record<string, number> = {};
@@ -289,9 +291,11 @@ export class DeviceInstance {
         if (before[sw.key] && !this.snapshot.switches[sw.key] && sw.doneText) {
           this.log('info', sw.doneText);
           this.changes.emit(sw.doneText.toLowerCase());
+          this.record('switch', sw.key, 0, 'unit', sw.doneText);
         } else if (before[sw.key] && !this.snapshot.switches[sw.key]) {
           this.log('error', `${this.specLabel(sw)} stopped on the unit itself (keypad, overload or end of a dose)`);
           this.changes.emit(`${this.specLabel(sw).toLowerCase()} stopped on the unit`);
+          this.record('switch', sw.key, 0, 'unit', `${this.specLabel(sw)} stopped on the unit`);
         }
       }
     }
@@ -398,6 +402,7 @@ export class DeviceInstance {
         if (!sw) continue;
         try {
           await this.send(sw.off);
+          if (this.snapshot.switches[key]) this.record('switch', key, 0, 'safety', `Safety stop (${rule.label}): ${this.specLabel(sw)} off`);
           this.snapshot.switches[key] = false;
         } catch (e) {
           // Keep showing it on: it may still be on. Sent again every 5 s while the trip lasts.
@@ -593,6 +598,7 @@ export class DeviceInstance {
       if (Math.abs(after - before) <= Math.max(sp.tolerance, (sp.toleranceRel ?? 0) * Math.abs(before))) continue;
       if (this.pending[sp.key] !== undefined || t - (this.lastWrite[sp.key] ?? 0) < 3000) continue; // our own write
       this.changes.emit(`${this.specLabel(sp).toLowerCase()} setpoint changed on the unit: ${before} → ${after} ${sp.unit}`);
+      this.record('setpoint', sp.key, after, 'unit', `${this.specLabel(sp)} set to ${after} ${sp.unit} on the unit`);
     }
   }
 
@@ -659,7 +665,7 @@ export class DeviceInstance {
     return Number(value.toFixed(sp.decimals));
   }
 
-  async setSetpoint(key: string, value: number): Promise<void> {
+  async setSetpoint(key: string, value: number, source: ChangeSource = 'person'): Promise<void> {
     const v = this.checkSetpoint(key, value);
     const sp = this.driver.setpoints.find((s) => s.key === key)!;
     this.pending[key] = v;
@@ -669,6 +675,7 @@ export class DeviceInstance {
       this.snapshot.setpoints[key] = v;
       delete this.pending[key];
       this.log('info', `${sp.label} set to ${v} ${sp.unit} (kept by the app, sent with the next command that uses it)`);
+      this.record('setpoint', key, v, source, `${this.specLabel(sp)} set to ${v} ${sp.unit}`);
       this.changed.emit(this);
       return;
     }
@@ -682,9 +689,10 @@ export class DeviceInstance {
       throw e;
     }
     if (!sp.readCmd) delete this.pending[key];
+    this.record('setpoint', key, v, source, `${this.specLabel(sp)} set to ${v} ${sp.unit}`);
   }
 
-  async setSwitch(key: string, on: boolean): Promise<void> {
+  async setSwitch(key: string, on: boolean, source: ChangeSource = 'person'): Promise<void> {
     const sw = this.driver.switches.find((s) => s.key === key);
     if (!sw) throw new Error(`No switch ${key}`);
     if (on) {
@@ -695,11 +703,12 @@ export class DeviceInstance {
     await this.send(this.driver.switchCommand ? this.driver.switchCommand(sw, on, ctx) : on ? sw.on : sw.off);
     if (on && !this.snapshot.switches[key]) this.switchedOnAt[key] = Date.now();
     this.snapshot.switches[key] = on;
+    this.record('switch', key, on ? 1 : 0, source, `${this.specLabel(sw)} ${on ? 'on' : 'off'}`);
     this.changed.emit(this);
   }
 
   /** Run a one-off action (a card button). Throws with a readable message if it cannot. */
-  async runAction(key: string): Promise<void> {
+  async runAction(key: string, source: ChangeSource = 'person'): Promise<void> {
     const a = this.driver.actions?.find((x) => x.key === key);
     if (!a) throw new Error(`No action ${key}`);
     const on = (a.blockedBy ?? []).find((k) => this.snapshot.switches[k]);
@@ -724,9 +733,16 @@ export class DeviceInstance {
       }
     }
     a.apply?.(this.snapshot);
+    this.record('action', key, undefined, source, a.logText);
     this.log('info', a.logText);
     this.changes.emit(a.logText.toLowerCase());
     this.changed.emit(this);
+  }
+
+  /** Log a change for recordings and programs (D73). */
+  private record(kind: ChangeRecord['kind'], key: string, value: number | undefined, source: ChangeSource, text: string): void {
+    const spec = kind === 'setpoint' ? this.driver.setpoints.find((s) => s.key === key) : kind === 'switch' ? this.driver.switches.find((s) => s.key === key) : this.driver.actions?.find((a) => a.key === key);
+    this.acted.emit({ t: Date.now(), deviceId: this.id, fn: spec?.group, kind, key, value, source, text });
   }
 
   /** Sends every stop command. Returns the ones that failed (empty when all went out). */
@@ -741,7 +757,12 @@ export class DeviceInstance {
       }
     }
     // Only mark everything off when every stop went out; otherwise the next poll shows the truth.
-    if (!failed.length) for (const k of Object.keys(this.snapshot.switches)) this.snapshot.switches[k] = false;
+    if (!failed.length) {
+      for (const k of Object.keys(this.snapshot.switches)) {
+        if (this.snapshot.switches[k]) this.record('switch', k, 0, 'person', `Stop all: ${this.specLabel(this.driver.switches.find((s) => s.key === k) ?? { label: k })} off`);
+        this.snapshot.switches[k] = false;
+      }
+    }
     this.changed.emit(this);
     return failed;
   }

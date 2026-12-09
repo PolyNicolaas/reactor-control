@@ -4,8 +4,8 @@ import type { DeviceInstance } from './core/device';
 import { serialSupported } from './core/serialTransport';
 import { openAddDevice, reconnectDevice, reconnectSaved } from './ui/addDevice';
 import { liveChart } from './ui/chart';
-import { eventsCsv, runFileStem, samplesCsv } from './ui/csv';
-import { download, h, toast } from './ui/dom';
+import { changesCsv, eventsCsv, runFileStem, samplesCsv } from './ui/csv';
+import { h, toast } from './ui/dom';
 import { devicePanel, hotText } from './ui/panel';
 import { getDriver } from './modules';
 import type { CameraModule } from './camera/camera';
@@ -13,14 +13,16 @@ import { cameraPanel, openAddCamera } from './ui/cameraPanel';
 import { mediaCsv, mediaZip } from './ui/mediaExport';
 
 const app = new App();
-let lastRun: Run | undefined;
 
 // ---------- layout ----------
 const chips = h('div', { class: 'chips' });
 const stopBtn = h('button', { class: 'stop-all', onclick: () => stopAll() }, 'STOP ALL');
-const recBtn = h('button', { class: 'rec', onclick: () => toggleRecording() }, 'Start recording');
-const recState = h('span', { class: 'rec-state' }, 'Not recording');
-const dlBtn = h('button', { onclick: () => downloadRun(), disabled: true }, 'Download recording') as HTMLButtonElement;
+// Recording is always on (D73): one button for a fresh recording, and downloads at any time.
+const recDot = h('span', { class: 'rec-dot', 'aria-hidden': 'true' });
+const recState = h('span', { class: 'rec-state' }, 'Not recording: add a device');
+const dlBtn = h('button', { onclick: () => app.run && downloadRun(app.run, dlBtn), disabled: true }, 'Download recording') as HTMLButtonElement;
+const prevBtn = h('button', { onclick: () => app.previous && downloadRun(app.previous, prevBtn), hidden: true }, 'Download previous') as HTMLButtonElement;
+const recBtn = h('button', { class: 'rec', onclick: () => newRecording() }, 'New recording');
 const noteInput = h('input', { type: 'text', placeholder: 'Add a note, e.g. "added reagent B"', 'aria-label': 'Note' }) as HTMLInputElement;
 const panels = h('div', { class: 'panels' });
 const chartHost = h('div', { class: 'chart' });
@@ -51,9 +53,11 @@ document.getElementById('app')!.replaceChildren(
   h(
     'footer',
     { class: 'runbar' },
-    recBtn,
+    recDot,
     recState,
     dlBtn,
+    prevBtn,
+    recBtn,
     h('form', { class: 'note-form', onsubmit: (e: Event) => { e.preventDefault(); addNote(); } }, noteInput, h('button', { type: 'submit' }, 'Add note')),
   ),
   h('details', { class: 'card log-card' }, h('summary', {}, 'Event log'), logList),
@@ -120,8 +124,25 @@ function renderPanels() {
     ...app.devices.map((d) => h('span', { class: 'chip', style: `--dev:${d.color}`, 'data-state': d.status.toLowerCase().replace(/\s+/g, '-') }, h('span', { class: 'dot' }), `${d.label}: ${d.status}`)),
     ...app.cameras.map((c) => h('span', { class: 'chip', 'data-state': c.status === 'Not available' ? 'disconnected' : 'idle' }, h('span', { class: 'dot' }), `${c.label}: ${c.status}`)),
   );
-  recBtn.textContent = app.run ? 'Stop recording' : 'Start recording';
-  recBtn.classList.toggle('on', !!app.run);
+  showRecording();
+}
+
+function showRecording() {
+  const run = app.run;
+  recDot.classList.toggle('on', !!run);
+  dlBtn.disabled = !run;
+  recBtn.disabled = !run;
+  prevBtn.hidden = !app.previous;
+  if (app.previous) prevBtn.textContent = app.previous.downloaded ? 'Download previous' : 'Download previous (not downloaded yet)';
+  if (!run) {
+    recState.textContent = 'Not recording: add a device';
+    return;
+  }
+  const s = Math.round((Date.now() - run.startedAt) / 1000);
+  const hms = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  const saved = app.saved.error ? ` · NOT SAVED in this browser (${app.saved.error})` : app.saved.at ? ' · saved' : '';
+  recState.textContent = `Recording ${hms} · ${run.changes.length} change${run.changes.length === 1 ? "" : "s"}${saved}`;
+  recState.classList.toggle('bad', !!app.saved.error);
 }
 
 /** Drag a card by its handle (mouse, touch or pen); arrow keys on the handle also move it. */
@@ -176,12 +197,7 @@ app.changed.on(() => {
   raf = requestAnimationFrame(renderPanels);
 });
 
-app.sampled.on(() => {
-  if (app.run) {
-    const s = Math.round((Date.now() - app.run.startedAt) / 1000);
-    recState.textContent = `Recording ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} · ${app.run.rows.length} rows`;
-  }
-});
+app.sampled.on(() => showRecording());
 
 app.logged.on((e) => {
   const dev = app.devices.find((d) => d.id === e.deviceId) ?? app.cameras.find((c) => c.id === e.deviceId);
@@ -199,46 +215,37 @@ async function stopAll() {
   else toast(`Stop all sent to every connected unit${offline.length ? ` (not connected, not stopped: ${offline.join(', ')})` : ''}`, offline.length ? 'error' : undefined);
 }
 
-async function toggleRecording() {
-  if (app.run) {
-    recBtn.setAttribute('disabled', '');
-    if (app.cameras.length) recState.textContent = 'Stopping · saving the last camera clip…';
-    lastRun = await app.stopRun();
-    recBtn.removeAttribute('disabled');
-    const media = lastRun?.media.length ? ` and ${lastRun.media.length} camera files` : '';
-    recState.textContent = lastRun ? `Stopped · ${lastRun.rows.length} rows${media} ready to download` : 'Not recording';
-    dlBtn.disabled = !lastRun;
-  } else {
-    app.startRun(); // the previous recording stays downloadable (its camera files are kept)
-  }
+async function newRecording() {
+  if (!confirm('End this recording and start a new one? This one stays downloadable as the previous recording until the next new recording.')) return;
+  recBtn.setAttribute('disabled', '');
+  if (app.cameras.length) recState.textContent = 'Saving the last camera clip…';
+  await app.newRun();
+  recBtn.removeAttribute('disabled');
+  toast('New recording started. The previous one can still be downloaded.');
 }
 
-async function downloadRun() {
-  if (!lastRun) return;
-  const run = lastRun;
+/** One zip: samples, changes, events, media index and the camera files (D73). The current recording can be downloaded at any time. */
+async function downloadRun(run: Run, btn: HTMLButtonElement) {
   const stem = runFileStem(run);
-  if (!run.media.length) {
-    download(`${stem}_samples.csv`, samplesCsv(run));
-    setTimeout(() => download(`${stem}_events.csv`, eventsCsv(run)), 300);
-    if (app.undownloaded === run) app.undownloaded = undefined;
-    return;
-  }
-  // With camera files: one zip with the CSVs, a media index and the media folders.
-  dlBtn.disabled = true;
-  dlBtn.textContent = 'Preparing zip…';
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Preparing zip…';
   try {
+    await app.flush();
     const blob = await mediaZip(stem, [
       ['samples.csv', samplesCsv(run)],
+      ['changes.csv', changesCsv(run)],
       ['events.csv', eventsCsv(run)],
       ['media.csv', mediaCsv(run)],
     ], run.media);
     downloadBlob(`${stem}.zip`, blob);
-    if (app.undownloaded === run) app.undownloaded = undefined;
+    app.markDownloaded(run);
   } catch (e) {
     toast(`Could not build the zip: ${(e as Error).message}`, 'error');
   } finally {
-    dlBtn.disabled = false;
-    dlBtn.textContent = 'Download recording';
+    btn.disabled = false;
+    btn.textContent = label;
+    showRecording();
   }
 }
 
@@ -268,11 +275,15 @@ function addNote() {
   if (!t) return;
   app.note(t);
   noteInput.value = '';
-  toast(app.run ? 'Note added to the recording' : 'Note added to the log (not recording)');
+  toast(app.run ? 'Note added to the recording' : 'Note added to the log (not recording: add a device)');
 }
 
+// Write the recording out when the tab is hidden or closed (D73); a reload carries on with it.
+document.addEventListener('visibilitychange', () => document.hidden && void app.flush());
+
 window.addEventListener('beforeunload', (e) => {
-  if (app.anyRunning || app.run) {
+  void app.flush();
+  if (app.anyRunning) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -284,6 +295,10 @@ if (serialSupported()) {
 
 // ---------- start ----------
 renderPanels();
-void app.restore().then((missing) => {
+// Carry on with the recording that was open before the reload, then bring the units back (D73).
+void app.resumeRecording().then((resumed) => {
+  if (resumed) toast('Recording continues from before the reload.');
+  return app.restore();
+}).then((missing) => {
   if (missing.length) toast(`${missing.length} saved device(s) need Reconnect`);
 });
