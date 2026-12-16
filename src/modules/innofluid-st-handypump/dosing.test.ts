@@ -264,6 +264,76 @@ describe('several doses at an interval', () => {
   });
 });
 
+describe('Dose now', () => {
+  it('gives exactly one dose, also with a series set on the card, and can be pressed again', async () => {
+    const b = await bench();
+    await b.set({ dose: 2, doseRate: 30, doses: 5 }); // no interval needed for one dose
+    for (const total of [2, 4]) {
+      await b.act(b.dev.runAction('doseNow'));
+      expect(b.dev.snapshot.switches.dose).toBe(true);
+      await expect(b.act(b.dev.runAction('doseNow'))).rejects.toThrow(/already going in/);
+      await b.go(90);
+      expect(b.dev.snapshot.switches.dose).toBe(false);
+      expect(b.real.in).toBeGreaterThan(total - 0.05);
+      expect(b.real.in).toBeLessThan(total + 0.2);
+    }
+    expect(b.real.starts).toHaveLength(2);
+  });
+
+  it('while a series waits, brings its next dose forward: same total, and the interval counts from it', async () => {
+    const b = await bench();
+    await b.set({ dose: 2, doseRate: 30, doses: 3, interval: 1 });
+    await b.act(b.dev.setSwitch('dose', true));
+    await b.go(20);
+    await b.act(b.dev.runAction('doseNow'));
+    await b.go(200);
+    expect(b.real.starts).toHaveLength(3);
+    expect(b.real.starts[1] - b.real.starts[0]).toBeCloseTo(20, 0);
+    expect(b.real.starts[2] - b.real.starts[1]).toBeCloseTo(60, 0);
+    expect(b.real.in).toBeLessThan(6.3);
+  });
+
+  it('can be paused and resumed, and is refused during a safety stop or with the pump reversed', async () => {
+    const b = await bench();
+    await b.set({ dose: 5, doseRate: 30, doses: 3, interval: 1 });
+    await b.act(b.dev.runAction('doseNow'));
+    await b.go(4);
+    await b.act(b.dev.runAction('pause'));
+    await expect(b.act(b.dev.runAction('doseNow'))).rejects.toThrow(/paused/);
+    await b.act(b.dev.runAction('resume'));
+    await b.go(120);
+    expect(b.real.in).toBeGreaterThan(4.9);
+    expect(b.real.in).toBeLessThan(5.2);
+    const given = b.real.in;
+    b.dev.tripped.volume = 'test';
+    await expect(b.act(b.dev.runAction('doseNow'))).rejects.toThrow(/safety stop/);
+    b.dev.tripped = {};
+    await b.set({ dir: 0 });
+    await b.go(2);
+    await expect(b.act(b.dev.runAction('doseNow'))).rejects.toThrow(/OUT of the flask/);
+    expect(b.real.in).toBe(given);
+    expect(b.real.out).toBe(0);
+  });
+
+  it('a start the pump took but did not answer is stopped again, not left running untimed', async () => {
+    for (const how of ['now', 'switch'] as const) {
+      const b = await bench();
+      await b.set({ dose: 5, doseRate: 30 });
+      const ask = b.dev.transport.request.bind(b.dev.transport);
+      b.dev.transport.request = async (cmd, reply) => {
+        const r = await ask(cmd, reply);
+        if (cmd === 'W1000=1') throw new Error('No reply');
+        return r;
+      };
+      await expect(b.act(how === 'now' ? b.dev.runAction('doseNow') : b.dev.setSwitch('dose', true))).rejects.toThrow(/No reply/);
+      expect(b.sim.slave.get(1000)).toBe(0);
+      expect(b.dev.snapshot.switches.dose).toBe(false);
+      await b.go(20);
+      expect(b.real.in).toBeLessThan(0.1);
+    }
+  });
+});
+
 describe('direction', () => {
   it('can be reversed only while the pump stands still; what is pulled back is not counted as dispensed', async () => {
     const b = await bench();

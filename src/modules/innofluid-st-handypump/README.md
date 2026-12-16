@@ -35,6 +35,9 @@ covers both Innofluid modules: which adapter to buy or build, how to daisy-chain
   answers to start and stop and the speed it reports, so the knob, a late stop or a link gap is counted as it happened.
   Values may be changed while it runs. Under 1 s a dose is refused (start and stop each take up to about 0.1 s).
   **The pump cannot do this by itself over Modbus, so if the page, the Pi or the cable dies during a dose it keeps turning.**
+- **Dose now** gives one dose at once at the Dose and Rate on the card, whatever *How many* says, without asking first. While a
+  series waits, it brings the next dose forward (same total; the interval counts from it). Not shown while a dose goes in.
+- **A start without an answer is followed by a stop**: the pump may have taken it, and nothing would be timing it.
 - **Stopped or reversed on the pump's own keys** during a dose: the dose pauses and says why; Resume gives the rest.
 - **Dispensed errs high, never low** (`pumpVolume` in `../shared/innofluid/pumpSafety.ts`): a failed speed read uses
   the last speed; time is counted while the pump runs now or ran at the previous poll, across gaps with no replies;

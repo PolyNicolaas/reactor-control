@@ -52,6 +52,8 @@ interface Dose {
   why: number;
   /** Polls in a row that found the pump stopped although it should turn. */
   stoppedSeen: number;
+  /** One dose on command (Dose now), whatever "How many" says. */
+  single: boolean;
 }
 const doses = new WeakMap<DeviceSnapshot, Dose>();
 
@@ -60,6 +62,7 @@ export const rateOf = (rpm: number, mlPerRev: number) => rpm * mlPerRev;
 export const rpmFor = (rate: number, mlPerRev: number) => Math.round((rate / mlPerRev) * 10) / 10;
 const wantedRpm = (v: Vals) => Math.min(MAX_RPM, Math.max(MIN_RPM, rpmFor(v.doseRate!, v.mlPerRev!)));
 const count = (v: Vals) => Math.max(1, v.doses ?? 1);
+const planned = (d: Dose | undefined, v: Vals) => (d?.single ? 1 : count(v));
 const tidy = (n: number) => String(Number(n.toPrecision(3)));
 
 /**
@@ -105,13 +108,13 @@ function checkReady(v: Vals, s: DeviceSnapshot): void {
   }
 }
 
-export function startDose({ intended: v, snapshot: s }: SetpointContext): string[] {
+export function startDose({ intended: v, snapshot: s }: SetpointContext, single = false): string[] {
   if (s.switches.run || s.values.running === 1) throw new Error('The pump is already running: switch Pump off first.');
   checkReady(v, s);
   const rpm = wantedRpm(v);
   const secs = (v.dose! / rateOf(rpm, v.mlPerRev!)) * 60;
   if (secs < MIN_DOSE_S) throw new Error(`${v.dose} mL at ${v.doseRate} mL/min takes only ${secs.toFixed(1)} s, too short to time well. Lower the rate so that it takes at least ${MIN_DOSE_S} s.`);
-  if (count(v) > 1) {
+  if (!single && count(v) > 1) {
     if (v.interval === undefined) throw new Error('Set "One every" (min) first: the time from the start of one dose to the start of the next.');
     if (v.interval * 60 < secs + 1) throw new Error(`One dose takes ${Math.ceil(secs)} s, longer than the ${v.interval} min between doses. Raise the interval or the rate.`);
   }
@@ -119,9 +122,30 @@ export function startDose({ intended: v, snapshot: s }: SetpointContext): string
 }
 
 /** The pump took the start. */
-export function doseStarted({ intended: v, snapshot: s }: SetpointContext, now: number): Record<string, number> {
+export function doseStarted({ intended: v, snapshot: s }: SetpointContext, now: number, single = false): Record<string, number> {
   const rpm = wantedRpm(v);
-  doses.set(s, { state: PUMPING, was: PUMPING, done: 0, ml: 0, total: 0, t: now, rpm, startedAt: now, pausedAt: 0, why: 0, stoppedSeen: 0 });
+  doses.set(s, { state: PUMPING, was: PUMPING, done: 0, ml: 0, total: 0, t: now, rpm, startedAt: now, pausedAt: 0, why: 0, stoppedSeen: 0, single });
+  s.values.running = 1;
+  show(s, now);
+  return { speed: rpm };
+}
+
+/** "Dose now": one dose at once. While a series waits, its next dose is brought forward: the total stays as planned. */
+export function doseNow(ctx: SetpointContext): string[] {
+  const d = doses.get(ctx.snapshot);
+  if (d && d.state !== WAITING) throw new Error(d.state === PAUSED ? 'A dose is paused: Resume it, or switch Dose off first.' : 'A dose is already going in.');
+  return startDose(ctx, true);
+}
+
+export function doseNowStarted(ctx: SetpointContext, now: number): Record<string, number> {
+  const { intended: v, snapshot: s } = ctx;
+  const d = doses.get(s);
+  if (!d) {
+    s.switches.dose = true;
+    return doseStarted(ctx, now, true);
+  }
+  const rpm = wantedRpm(v);
+  Object.assign(d, { state: PUMPING, ml: 0, t: now, rpm, startedAt: now }); // the interval counts from this dose
   s.values.running = 1;
   show(s, now);
   return { speed: rpm };
@@ -177,7 +201,7 @@ export function doseResumed({ intended: v, snapshot: s }: SetpointContext, now: 
 export function nextDoseStep({ intended: v, snapshot: s }: SetpointContext, now: number): JobStep | undefined {
   const d = doses.get(s);
   if (!d || !s.switches.dose || d.state === PAUSED) return undefined;
-  const n = count(v);
+  const n = planned(d, v);
   const name = (k: number) => (n > 1 ? `Dose ${k} of ${n}` : 'Dose');
   const finish = (st: DeviceSnapshot, at: number) => {
     doseEnded(st, at);
@@ -270,12 +294,13 @@ export function pollDose(s: DeviceSnapshot, now: number): boolean {
 /** The dose's numbers on the card. */
 function show(s: DeviceSnapshot, now: number): void {
   const d = doses.get(s);
-  const n = count(s.setpoints);
+  const n = planned(d, s.setpoints);
   s.values.doseState = d?.state ?? IDLE;
   s.values.paused = d?.state === PAUSED ? 1 : 0;
   s.values.pauseWhy = d?.state === PAUSED ? d.why : 0;
   s.values.doseDone = d ? d.total : s.values.doseDone ?? 0;
   if (d) {
+    s.values.doseOf = n;
     s.values.doseNo = Math.min(n, d.done + 1);
     s.values.thisDose = d.ml;
     s.values.nextIn = d.state === WAITING ? Math.max(0, (d.startedAt + (s.setpoints.interval ?? 0) * 60000 - now) / 1000) : undefined;

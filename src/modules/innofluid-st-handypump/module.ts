@@ -1,7 +1,7 @@
 import { MODBUS } from '../../core/protocol';
 import type { DeviceDriver } from '../../core/types';
 import {
-  doseEnded, dosePaused, doseResumed, doseStarted, intoFlask, MAX_RPM, MIN_RPM, nextDoseStep, pollDose, PAUSED, PUMPING, rateOf, resumeDose, startDose, WAITING,
+  doseEnded, doseNow, doseNowStarted, dosePaused, doseResumed, doseStarted, intoFlask, MAX_RPM, MIN_RPM, nextDoseStep, pollDose, PAUSED, PUMPING, rateOf, resumeDose, startDose, WAITING,
 } from './dosing';
 import { pumpVolume } from '../shared/innofluid/pumpSafety';
 import { handyPumpSafety } from './safety';
@@ -63,6 +63,7 @@ export const handyPump: DeviceDriver = {
     // 0 no dose, 1 pumping, 2 waiting for the next one, 3 paused. The safety rules read it.
     { key: 'doseState', label: 'Dose state', unit: 'code', hidden: true, group: 'dose' },
     { key: 'doseNo', label: 'Dose number', unit: '', hidden: true, group: 'dose' },
+    { key: 'doseOf', label: 'Doses planned', unit: '', hidden: true, group: 'dose' },
     { key: 'thisDose', label: 'In this dose', unit: 'mL', hidden: true, group: 'dose' },
     { key: 'nextIn', label: 'Next dose in', unit: 's', hidden: true, group: 'dose' },
     { key: 'paused', label: 'Paused', unit: '0/1', hidden: true, group: 'dose' },
@@ -111,6 +112,13 @@ export const handyPump: DeviceDriver = {
     { key: 'run', label: 'Pump', on: `W${REG.run}=1`, off: `W${REG.run}=0`, group: 'ch1' },
   ],
   actions: [
+    {
+      // One click, one dose. Not shown while a dose is going in, so a second click cannot stack another one.
+      key: 'doseNow', label: 'Dose now', group: 'dose', primary: 'go', logText: 'Dose now: one dose started', lockedOutWith: 'dose',
+      shownWhen: (s) => !s.switches.dose || s.values.doseState === WAITING,
+      command: doseNow,
+      apply: (_, ctx) => doseNowStarted(ctx, Date.now()),
+    },
     {
       key: 'pause', label: 'Pause', group: 'dose', primary: 'warn', pauses: 'dose', logText: 'Dose paused',
       shownWhen: (s) => s.switches.dose && s.values.doseState !== PAUSED,

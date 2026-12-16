@@ -828,9 +828,25 @@ export class DeviceInstance {
           await this.send(list[i]);
           break;
         } catch (e) {
+          if (i > 0 && this.driver.nextStep) {
+            // The start may have reached the unit although its answer did not, and nothing would be timing it.
+            await this.stopAfterFailedStart();
+            throw e;
+          }
           if (!retryLater || i === 0 || tries >= 10) throw e;
           await new Promise((r) => setTimeout(r, 300));
         }
+      }
+    }
+  }
+
+  private async stopAfterFailedStart(): Promise<void> {
+    for (let tries = 0; tries < 5; tries++) {
+      try {
+        for (const cmd of this.driver.stopCommands) await this.send(cmd);
+        return;
+      } catch (e) {
+        this.log('error', `Stop after a failed start did not go through: ${(e as Error).message}`);
       }
     }
   }

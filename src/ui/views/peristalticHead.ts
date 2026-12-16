@@ -147,7 +147,7 @@ export function peristalticHeadView(app: App, dev: DeviceInstance): { el: HTMLEl
     swapBtn.disabled = v.running === 1 || !!v.doseState;
     dirBtn.title = busy ? 'Stop or pause the pump first' : '';
 
-    const n = sp.doses ?? 1;
+    const n = v.doseOf ?? sp.doses ?? 1;
     const which = n > 1 ? `Dose ${v.doseNo} of ${n}` : 'Dose';
     const inThis = `${num(v.thisDose ?? 0)} of ${num(sp.dose ?? 0)} mL`;
     let text: string;
