@@ -447,8 +447,8 @@ export interface SetpointContext {
 export interface SerialLink {
   options: SerialOptions;
   lineEnd: string;
-  protocol?: 'namur' | 'ismatec' | 'modbus' | 'keyto'; // absent in pages saved before the pump was added = namur
-  /** Bus protocols (Modbus 1–32, Keyto 1–15): the unit's address on the cable. Several units can share one port. */
+  protocol?: 'namur' | 'ismatec' | 'modbus' | 'syringe-oem'; // absent in pages saved before the pump was added = namur
+  /** Bus protocols (Modbus 1–32, syringe pumps 1–15): the unit's address on the cable. Several units can share one port. */
   address?: number;
 }
 

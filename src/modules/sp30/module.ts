@@ -1,25 +1,25 @@
-import { KEYTO } from '../../core/protocol';
-import { errorCode, isIdle, parseReplyText } from '../../core/keyto';
+import { SYRINGE_OEM } from '../../core/protocol';
+import { errorCode, isIdle, parseReplyText } from '../../core/syringeOem';
 import type { DeviceDriver, DeviceSnapshot, SetpointContext } from '../../core/types';
 import { sp30Safety, DEFAULTS } from './safety';
 import { Sp30Sim } from './sim';
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
-// Aiiboom SP30-S6-01 — 30 mm syringe pump with a 6-port rotary shear valve (P/N 806010005).
+// SP30-S6-01 — 30 mm syringe pump with a 6-port rotary shear valve (P/N 806010005).
 // The module to read for: a unit that MOVES TO POSITIONS instead of running at a speed, and jobs the unit
 // runs by itself (a dose, a purge: the syringe refilled as often as needed) started from one switch.
 //
-// Sources (docs/manuals/aiiboom-sp30/notes.md): the maker's SP30-Sn Series Manual (2026.08 V1.0, sent by
-// Aiiboom; "p." = its page numbers, which are also the PDF pages) and the maker's FlowPro app profile
-// (aiiboom_sp30.json, bench-measured speeds). The Keyto 5A33 manual, used before the maker's arrived, is
-// cited as "Keyto p." where the SP30 manual says nothing (REPEAT bit, 255-byte limit).
+// Sources (docs/manuals/sp30/notes.md): the SP30-Sn Series Manual (2026.08 V1.0;
+// "p." = its page numbers, which are also the PDF pages) and bench-measured speeds from FlowPro, an app developed
+// in-house by Elexan, the supplier (not by the pump's maker). The SP30's commands are its own. "Keyto p." = the
+// 5A33 manual of Keyto, an unrelated maker, read only where the SP30 manual says nothing (REPEAT bit, 255-byte limit).
 // Bench 2026-12-09: our pump answers on DB15 pins 11/12 at 9600 8N1 in OEM framing, firmware SP30SXH0.3V1.2.2_STD_6.
 //
 // How the app drives it:
-// - OEM serial protocol (core/keyto.ts): checksummed frames, and a lost reply is resent with the REPEAT
-//   bit so the pump cannot run a command twice (Keyto p. 19–20). Address 1–15 = dial 0–E (p. 9).
+// - OEM serial protocol (core/syringeOem.ts): checksummed frames, and a lost reply is resent with the REPEAT
+//   bit so the pump should not run a command twice (Keyto p. 19–20; still to check on the SP30). Address 1–15 = dial 0–E (p. 9).
 // - Drive ON = initialize: Z with the waste port as the output port (p. 23), THEN N0 (3000 increments
-//   per stroke, p. 22): the pump refuses N before it is initialized (FlowPro bench note). The syringe is
+//   per stroke, p. 22): the pump refuses N before it is initialized (confirmed by Elexan). The syringe is
 //   emptied through the output port, so the card asks first. OFF and Stop all = T (p. 31).
 // - PURGE and DOSE (switches): the card keeps Purge volume, Dose, Dose rate and Fill rate (local setpoints:
 //   nothing is sent when they are set). Switching one on sends the whole job as ONE command string that
@@ -40,7 +40,7 @@ import { Sp30Sim } from './sim';
 //   drawing in and the dose rate when pushing out; Valve port = "B<n>R", shortest path (p. 28). The pump
 //   refuses a move while it moves (error 15): the card shows the refusal.
 // - Speed: V, 5–6000 (p. 26). In N0, the mode the app uses, V counts position increments: 3000 per stroke,
-//   V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71: the maker's 12,000 per stroke, D70, was measured in N2 and ran
+//   V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71: the manual's 12,000 per stroke, D70, was measured in N2 and ran
 //   our pump about 4× too fast). The Speed check reading compares the plunger's measured speed with the set
 //   rate on every move, so a wrong scale shows on the card.
 // - Polled: Q (status, p. 31), ? (plunger position), ?6 (valve port), ?2 (top speed), ?28 (step mode)
@@ -49,7 +49,7 @@ import { Sp30Sim } from './sim';
 
 import { PULSES_PER_STROKE, STROKE, V_MAX, V_MIN } from './constants';
 export { PULSES_PER_STROKE, STROKE, V_MAX, V_MIN };
-/** Loop count cap (G, p. 29 allows 1–4294967295; kept at the Keyto 48000); 0 is never sent. */
+/** Loop count cap (G, p. 29 allows 1–4294967295; kept at 48000); 0 is never sent. */
 export const MAX_LOOPS = 48000;
 /** Pause after each plunger move before the valve turns, to let the pressure settle (M, p. 30). */
 export const SETTLE_MS = 200;
@@ -94,7 +94,7 @@ export function planTransfer(o: { volumeMl: number; syringeMl: number; fillRate:
   else if (full > 1) cmd += `g${one(STROKE)}G${full}`; // full ≥ 2, never G0
   if (rest > 0) cmd += one(rest);
   cmd += 'R';
-  if (cmd.length > 250) throw new Error('Command too long for the pump (255 bytes, Keyto p. 22)');
+  if (cmd.length > 250) throw new Error('Command too long for the pump (at most 255 bytes)');
   return { cmd, full, rest, ml: toMl(total, o.syringeMl) };
 }
 
@@ -132,11 +132,11 @@ const RATIO_SAMPLES = 3;
 const JOBS = ['dose', 'purge'] as const;
 
 export const sp30: DeviceDriver = {
-  model: 'aiiboomSp30',
-  displayName: 'Aiiboom SP30 syringe pump',
-  source: 'aiiboom-sp30',
+  model: 'sp30',
+  displayName: 'SP30 syringe pump',
+  source: 'sp30',
   kind: 'Syringe pump',
-  protocol: KEYTO,
+  protocol: SYRINGE_OEM,
   serial: { baudRate: 9600, dataBits: 8, parity: 'none', stopBits: 1, flowControl: 'none' },
   // A bus unit has no name: any status reply to ?23 (firmware, e.g. "S96 SP30SXH0.3V1.2.2_STD_6") means a pump is there.
   identify: (reply) => /^S\d+ \S+/.test(reply.trim()),

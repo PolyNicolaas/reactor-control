@@ -1,4 +1,4 @@
-import { ETX, STX, decodeReply, encodeCommand, frameLength, replyText, xorSum } from '../../core/keyto';
+import { ETX, STX, decodeReply, encodeCommand, frameLength, replyText, xorSum } from '../../core/syringeOem';
 import type { Transport } from '../../core/types';
 import { PULSES_PER_STROKE, PULSES_PER_STROKE_N2, STROKE } from './constants';
 
@@ -6,7 +6,7 @@ import { PULSES_PER_STROKE, PULSES_PER_STROKE_N2, STROKE } from './constants';
  * A simulated syringe pump that answers real OEM frames (checksum, sequence and REPEAT bit), so the app
  * and the tests go through the same codec as the hardware. Behaviour follows the SP30-Sn manual (pages
  * as printed): commands run only with R (p. 29), a move sent while moving is refused with error 15,
- * moving the plunger before initializing gives error 7, so does N before Z (FlowPro bench note),
+ * moving the plunger before initializing gives error 7, so does N before Z (Elexan),
  * initializing resets the speed to 1400 pulses/s (p. 26) and empties the syringe through the output port
  * (p. 23). Speed V: in N0 the plunger moves V increments/s (3000 per stroke, bench D71); in N2 V pulses/s
  * with 12000 per stroke (FlowPro), i.e. 2V microsteps/s.

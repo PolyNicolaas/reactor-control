@@ -81,7 +81,7 @@ export async function probeName(
 }
 
 /**
- * Is a bus unit (Modbus pump, Keyto syringe pump) answering at this address? Such units have no name:
+ * Is a bus unit (Modbus pump, syringe pump) answering at this address? Such units have no name:
  * any proper reply to the protocol's identify command (R1001, ?23) counts. Returns the reply; throws
  * with a readable reason.
  */

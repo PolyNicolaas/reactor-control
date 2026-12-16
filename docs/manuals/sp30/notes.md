@@ -1,33 +1,32 @@
-# Aiiboom SP30-S6-01 syringe pump — notes
+# SP30-S6-01 syringe pump — notes
 
-**Our unit:** Aiiboom SP30-S6-01, P/N 806010005, LOT 25100901#01, "Plunger Pump: 30mm syringe pump with shear valve".
-Product page: <https://www.aiiboom.com/syringe-pumps/1081.html> (30 mm stroke, 6 ports, ceramic valve, 1/4-28 UNF,
-500 kPa, RS232/RS485/CAN, 24 V DC).
-**Module:** [`src/modules/aiiboom-sp30/`](../../../src/modules/aiiboom-sp30/) · protocol [`src/core/keyto.ts`](../../../src/core/keyto.ts)
+**Our unit:** SP30-S6-01, P/N 806010005, LOT 25100901#01, "Plunger Pump: 30mm syringe pump with shear valve".
+30 mm stroke, 6 ports, ceramic valve, 1/4-28 UNF, 500 kPa, RS232/RS485/CAN, 24 V DC. Supplier: Elexan Scientific.
+**Module:** [`src/modules/sp30/`](../../../src/modules/sp30/) · protocol [`src/core/syringeOem.ts`](../../../src/core/syringeOem.ts)
 
 ## Sources
 
-1. **The maker's manual (main source from 2026-12-09):** `SP30-Sn_English_Manual.pdf` — Aiiboom, "SP30-Sn Series
-   Manual", V1.0 DRAFT, 2026.08, English, 33 pages. Sent by Aiiboom to Nicolaas; **not in this repository** (not
-   published by the maker). **SHA-256:** `777dd1ed5da2ac383955135e2747b59876171afe83a08f74abfd8a2fc7bf8f84`.
+1. **The SP30 manual (main source from 2026-12-09):** `SP30-Sn_English_Manual.pdf` — "SP30-Sn Series
+   Manual", V1.0 DRAFT, 2026.08, English, 33 pages. **Not in this repository** (not
+   published). **SHA-256:** `777dd1ed5da2ac383955135e2747b59876171afe83a08f74abfd8a2fc7bf8f84`.
    Cited as **"p."**; its printed page numbers are the PDF pages.
-2. **The maker's app:** `FlowPro_v0.1.zip` (Aiiboom's Windows control app, sent with the manual), profile
-   `_internal/profiles/syringe_pump/aiiboom_sp30.json` and `_internal/fluid_modules/syringe.py`. Its notes record
-   the maker's bench tests (speed per stroke, Z before N). Cited as **"FlowPro"**. **SHA-256 (zip):**
+2. **Elexan's app:** `FlowPro_v0.1.zip`, a Windows control app **developed in-house by Elexan**, the supplier; not
+   associated with the pump's maker (Elexan, 2026-12-16). It records Elexan's bench tests (speed per stroke, Z before N). Cited as **"FlowPro"**. **SHA-256 (zip):**
    `d9125725bd1b861553d9e30f33f4a119a3eb4c8e109935cb67e97e0d80a85700`. Not in this repository.
-3. **Keyto 5A33 manual (used before the maker's arrived):** `Keyto-5A33-Syringe-Pump-Operating-Manual.pdf` —
+3. **Keyto 5A33 manual (a different, unrelated pump; used before the SP30 manual arrived):** `Keyto-5A33-Syringe-Pump-Operating-Manual.pdf` —
    Shenzhen Keyto Fluid Technology, "5A33 Series Syringe Pump Operator's Manual", G-5AXX-007 v1.3, 2023-09-21.
    **Source:** <https://en.keyto.com/uploads/file/20250813/129a7608c1aea6220a35a9412bfc9b55.pdf>
-   **SHA-256:** `e91c31a658c440e01850a85762d7de1b63364077852c18348d1128bc954377c4`. Same Cavro-style command set;
+   **SHA-256:** `e91c31a658c440e01850a85762d7de1b63364077852c18348d1128bc954377c4`. **The SP30's commands are
+   not based on Keyto's** (Elexan, 2026-12-16), so anything taken from here is an assumption until checked on our pump;
    cited as **"Keyto p."** (PDF pages) only where the SP30 manual says nothing (REPEAT bit, 255-byte strings,
    protocol lock, back pressure, the Q&A).
 
 ## Where the SP30 differs from the Keyto manual (and what the app changed, D70)
 
-| Topic | Keyto 5A33 | SP30-Sn (maker) | App |
+| Topic | Keyto 5A33 | SP30-Sn | App |
 | --- | --- | --- | --- |
-| Speed unit | V in increments/s, 3000 per stroke | V in pulses/s, **12,000 pulses per stroke** in N0 and N2 (p. 22: "pulses per second remains unchanged between the two modes"; FlowPro bench: 1 mL syringe, V800, full stroke in 15 s) | D70 used 12,000. **D71: back to 3000 in N0** — with 12,000 the pump ran about 4× faster than set on the bench, and FlowPro measured 12,000 in N2 only ("earlier timings were made before the pump accepted N2"). Speed check on the card shows the measured factor |
-| Initialization order | `N` any time | the pump refuses `N` before it is initialized (FlowPro bench note: "Z must come before N") | Drive on sends `Z<f>,0,<waste>N0R` (was `N0Z…`) |
+| Speed unit | V in increments/s, 3000 per stroke | V in pulses/s, **12,000 pulses per stroke** in N0 and N2 (p. 22; FlowPro bench: 1 mL syringe, V800, full stroke in 15 s) | D70 used 12,000. **D71: back to 3000 in N0** — with 12,000 the pump ran about 4× faster than set on the bench, and FlowPro measured 12,000 in N2 only. Speed check on the card shows the measured factor |
+| Initialization order | `N` any time | the pump refuses `N` before it is initialized (confirmed by Elexan, 2026-12-16) | Drive on sends `Z<f>,0,<waste>N0R` (was `N0Z…`) |
 | Plunger position | `?0` | `?` (absolute) and `?4` (actual) (p. 21); `?0` is not a report command | polled with `?`. Our pump answered `?0` with 96 after emptying, which blocked Purge ("still holds 0.016 mL") |
 | Error 8 | — | valve command failed (p. 32) | a Pump error stop, like the overloads |
 | Error 15 | pump busy | "command overflow" (p. 32) | text says both |
@@ -51,7 +50,7 @@ Pages: "p." = SP30-Sn manual, "Keyto p." = Keyto 5A33 PDF page.
 | Valve time | about 1 s per turn | FlowPro (timing.valve_s) |
 | Multi-pump | RS-485 chain: switch U6 ON on the first pump, OFF on the others; each pump on its own supply | p. 11–12 |
 | Syringes | 50 µL, 100 µL, 250 µL, 500 µL, 1.0, 2.5, 5.0 mL | p. 3, 7 |
-| Run time | 1.2–9600 s per stroke (matches neither 3000 nor 12,000 per stroke at V 5–6000: 0.5–600 s or 2–2400 s; ask Aiiboom) | p. 3 |
+| Run time | 1.2–9600 s per stroke (matches neither 3000 nor 12,000 per stroke at V 5–6000: 0.5–600 s or 2–2400 s; ask Elexan) | p. 3 |
 | Power | 24 V DC ± 10 %, 2 A, through the DA-15 | p. 3 |
 | Connector | DA-15: 1 = 24 V, 2 = RS-232 TxD, 3 = RS-232 RxD, 4 = reserved, 5 = CAN H, 6 = CAN L, 7–8 = TTL in 1–2, 9–10 = GND, 11 = RS-485 A (+), 12 = RS-485 B (−), 13–15 = TTL out 1–3 (bench ✓) | p. 8 |
 | RS-232 to DB9 | pump 2 → DB9 2, pump 3 → DB9 3, pump 10 → DB9 5 | Keyto 15 |
@@ -107,7 +106,7 @@ Status: `manual` = documented, untested · `bench ✓ <date>, fw <version>` = tr
 - [ ] Status while initializing: busy throughout? Error 7 before the first initialization? (Not in the `?23` reply: 0x60.)
 - [ ] `?2` after `V`: pulses/s as written?
 - [ ] Speed (D71): 0.5 mL at 1 mL/min (V100) takes 30 s for a full stroke, and Speed check reads ×1.00? (With D70's 12,000 the pump ran about 4× faster than set, user, 2026-12-09.)
-- [ ] Ask Aiiboom: is V in N0 increments/s (3000 per stroke)? The manual says pulses per second are the same in N0 and N2.
+- [ ] Ask Elexan: is V in N0 increments/s (3000 per stroke)? The manual says pulses per second are the same in N0 and N2.
 - [ ] `?` reads 0 after `Z` and after `A0` (not 96 as `?0` did); what do `?4` and `?24` report?
 - [ ] Does the pump take `Z…N0R` in one string after power-up, and `?28` read 0?
 - [ ] OEM sequence: the manual says "Fixed 31"; the app cycles SQ (0x31–0x37) and uses REPEAT. Works so far.
@@ -140,7 +139,7 @@ status 0x60 with no error 7 before any initialization — so "not initialized" m
 (then the app's *power-cycled → Drive off* check, which relies on error 7, does not fire; to check).
 
 **2026-12-09 (later)** — 500 µL syringe fitted, Drive on, then Purge refused: "The syringe still holds 0.016 mL",
-i.e. `?0` read **96** with the plunger at the top. Conclusion after the maker's manual arrived: `?0` is not a
+i.e. `?0` read **96** with the plunger at the top. Conclusion after the SP30 manual arrived: `?0` is not a
 report command on the SP30 (position is `?`, p. 21). D70 polls `?`. To confirm on the bench (Questions above).
 
 **2026-12-09 (D70 on the pump)** — with V from 12,000 per stroke, doses ran "way faster than expected" (user). That

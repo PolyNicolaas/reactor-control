@@ -1,5 +1,5 @@
 import type { ModuleSafety, SafetyRule } from '../../core/types';
-import { ERRORS } from '../../core/keyto';
+import { ERRORS } from '../../core/syringeOem';
 import { PULSES_PER_STROKE, V_MAX, V_MIN } from './constants';
 import { noStirring } from '../shared/innofluid/pumpSafety';
 
@@ -52,7 +52,7 @@ const SERIOUS = [1, 8, 9, 10, 12]; // 8 = valve command failed (SP30 p. 32): the
 export const pumpError: SafetyRule = {
   key: 'pumpError',
   label: 'Pump error',
-  why: 'A plunger overload means the line is blocked or the back pressure is too high (Keyto p. 28: narrow or long tubing at a high rate); pushing on could burst a fitting and spray reagent. A valve overload or a failed valve command means the valve is jammed or on the wrong port. The pump stops by itself; this rule also stops the drive and any dose or purge, logs it and asks you to check the line before you initialize again.',
+  why: 'A plunger overload means the line is blocked or the back pressure is too high (narrow or long tubing at a high rate); pushing on could burst a fitting and spray reagent. A valve overload or a failed valve command means the valve is jammed or on the wrong port. The pump stops by itself; this rule also stops the drive and any dose or purge, logs it and asks you to check the line before you initialize again.',
   switches: ALL,
   required: true,
   evaluate({ s, mem }) {
@@ -96,7 +96,7 @@ export const statusReading: SafetyRule = {
 export const rateLimit: SafetyRule = {
   key: 'rate',
   label: 'Max rate into flask',
-  why: 'Adding reagent faster than planned can make an exothermic reaction run away, and a fast push through narrow tubing builds pressure (Keyto p. 28). This stops the pump while it pushes into the flask faster than the limit, whether the speed came from the card or from the bench terminal.',
+  why: 'Adding reagent faster than planned can make an exothermic reaction run away, and a fast push through narrow tubing builds pressure. This stops the pump while it pushes into the flask faster than the limit, whether the speed came from the card or from the bench terminal.',
   switches: ALL,
   defaultOn: true,
   settings: [{ key: 'rateMax', label: 'Max rate into flask', unit: 'mL/min', default: 5, min: 0.01, max: 1500, step: 0.01, hint: 'A choice for the reaction, not a pump setting: set it per reaction. The pump itself runs at 0.1 × to 120 × the syringe size per minute (0.05–60 mL/min for a 0.5 mL syringe). Moves to and from other ports (reagent, waste) are not limited.' }],

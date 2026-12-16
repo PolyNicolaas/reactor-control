@@ -4,9 +4,9 @@
 
 import type { App } from '../core/app';
 import type { DeviceDriver } from '../core/types';
-import { drivers, getDriver } from '../modules';
+import { currentModel, drivers, getDriver } from '../modules';
 import {
-  FORMAT, denormalize, describeGoOn, fmtDuration, mainSpecs, newProgram, normalizeDo, parseDuration, parseProgram,
+  FORMAT, denormalize, describeGoOn, fmtDuration, mainSpecs, newProgram, normalizeDo, parseDuration, parseProgram, renameModels,
   plannedSeconds, roleFunctions, roleSpecs, type GoOn, type Program, type RoleAct, type RoleDo, type Step,
 } from '../core/program';
 import { ProgramRunner, checkSetup, suggestBinding, type Binding } from '../core/programRunner';
@@ -54,7 +54,7 @@ const ALL_KINDS = [...new Set(drivers.flatMap((d) => roleFunctions(d).map((g) =>
 
 export function programPanel(app: App) {
   const cur = load<Saved>(CURRENT_KEY);
-  let prog: Program = cur?.program ?? newProgram();
+  let prog: Program = cur?.program ? renameModels(cur.program, currentModel) : newProgram();
   let binding: Binding = cur?.binding ?? {};
   let runner: ProgramRunner | undefined;
   let timer: number | undefined;
@@ -138,6 +138,7 @@ export function programPanel(app: App) {
   }
 
   function setProgram(p: Program, b?: Binding) {
+    renameModels(p, currentModel);
     if (running()) return toast('Stop the program first.', 'error');
     prog = p;
     binding = suggestBinding(app, prog, b ?? binding);

@@ -1,25 +1,25 @@
 import type { Transport } from './types';
 
 /**
- * The OEM serial protocol of Keyto-type syringe pumps (Keyto 5A33 manual G-5AXX-007 v1.3, §3.2.2,
- * p. 19–20; PDF pages, the printed numbers are 4 lower). The Aiiboom SP30 is run on it (see
- * src/modules/aiiboom-sp30/README.md). RS-232 or RS-485, 9600 baud, 8 data bits, NO parity, 1 stop bit (p. 17: "does not include a parity bit"; p. 15: 9600 default).
+ * The OEM serial protocol of the SP30 syringe pump (src/modules/sp30/README.md). "p." = the SP30-Sn Series
+ * Manual. "Keyto p." = the 5A33 manual of Keyto, a different maker whose pump is not related to the SP30: read only
+ * for what the SP30 manual leaves open. RS-232 or RS-485, 9600 baud, 8 data bits, NO parity, 1 stop bit (p. 13–14).
  *
- *   command  STX · address · sequence · command text · ETX · checksum      (Table 8)
- *   reply    STX · "0"     · status   · data text    · ETX · checksum      (Table 9)
+ *   command  STX · address · sequence · command text · ETX · checksum      (p. 14)
+ *   reply    STX · "0"     · status   · data text    · ETX · checksum      (p. 14)
  *
- * - address: "1" (0x31) for DIP position 0 … "?" (0x3F) for position E: address 1–15 (Table 3, p. 11–12).
- * - sequence: 0x30 | REP << 3 | SQ (Table 10, p. 20). A command sent again with REP = 1 and the same SQ is
+ * - address: "1" (0x31) for dial position 0 … "?" (0x3F) for position E: address 1–15 (p. 9).
+ * - sequence: 0x30 | REP << 3 | SQ (Keyto p. 20; the SP30 manual shows a fixed 31, p. 14, and our pump accepts this one). A command sent again with REP = 1 and the same SQ is
  *   NOT executed twice; the pump returns the last status. So a write whose reply was lost can be repeated
  *   safely, which is why this protocol and not the DT one (no checksum, nothing to stop a double move).
- *   The manual recommends OEM for serial links (Q&A 4, p. 43).
- * - checksum: XOR of every byte before it (p. 20 example: 02 31 30 5A 52 03 → 08).
- * - status: bit 5 = idle (1) / busy (0), bits 3–0 = error code (Table 6, p. 18–19): 0x60 idle, 0x40 busy.
+ *   That the SP30 honours REP is still a bench check.
+ * - checksum: XOR of every byte before it (example: 02 31 30 5A 52 03 → 08).
+ * - status: bit 5 = idle (1) / busy (0), bits 3–0 = error code (p. 31–32): 0x60 idle, 0x40 busy.
  *
- * The rest of the app works in text: modules send the pump's own command letters ("ZR", "A300R", "?0",
+ * The rest of the app works in text: modules send the pump's own command letters ("ZR", "A300R", "?",
  * "Q") and get back "S<status> <data>", e.g. "S96 3000" (idle, data 3000) or "S64" (busy, no data). The
  * address is not in the command: each card owns one, and its transport adds it. Several pumps may share
- * one RS-485 cable (p. 17: up to 15); they share a KeytoBus, one frame on the wire at a time.
+ * one RS-485 cable (p. 3: up to 15 addresses); they share a SyringeOemBus, one frame on the wire at a time.
  */
 
 export const STX = 0x02;
@@ -34,13 +34,13 @@ export function xorSum(bytes: ArrayLike<number>): number {
 
 /** Address 1–15 → the address character on the wire ("1" … "?"). */
 export function addressChar(address: number): number {
-  if (!Number.isInteger(address) || address < 1 || address > 15) throw new Error(`Syringe pump address must be 1–15 (DIP 0–E), not ${address}`);
+  if (!Number.isInteger(address) || address < 1 || address > 15) throw new Error(`Syringe pump address must be 1–15 (dial 0–E), not ${address}`);
   return 0x30 + address;
 }
 
 export function encodeCommand(address: number, cmd: string, sq: number, repeat = false): Uint8Array {
-  if (!cmd || /[^\x20-\x7e]/.test(cmd)) throw new Error(`"${cmd}" is not a syringe pump command (plain ASCII, e.g. ZR, A300R, ?0)`);
-  if (cmd.length > 250) throw new Error('Command strings are at most 255 bytes (p. 22)');
+  if (!cmd || /[^\x20-\x7e]/.test(cmd)) throw new Error(`"${cmd}" is not a syringe pump command (plain ASCII, e.g. ZR, A300R, Q)`);
+  if (cmd.length > 250) throw new Error('Command strings are at most 255 bytes');
   const body = [STX, addressChar(address), 0x30 | (repeat ? 0x08 : 0) | (sq & 0x07), ...Array.from(cmd, (c) => c.charCodeAt(0)), ETX];
   return Uint8Array.from([...body, xorSum(body)]);
 }
@@ -51,12 +51,12 @@ export function frameLength(buf: number[]): number | undefined {
   return e >= 0 && buf.length > e + 1 ? e + 2 : undefined;
 }
 
-export interface KeytoReply {
+export interface SyringeOemReply {
   status: number;
   data: string;
 }
 
-export function decodeReply(frame: ArrayLike<number>): KeytoReply {
+export function decodeReply(frame: ArrayLike<number>): SyringeOemReply {
   const f = Array.from(frame);
   if (f[0] !== STX || f[f.length - 2] !== ETX) throw new Error('Reply is not framed STX … ETX');
   if (xorSum(f.slice(0, -1)) !== f[f.length - 1]) throw new Error('Bad checksum in the reply');
@@ -66,10 +66,10 @@ export function decodeReply(frame: ArrayLike<number>): KeytoReply {
   return { status, data: String.fromCharCode(...f.slice(3, -2)) };
 }
 
-export const replyText = (r: KeytoReply) => `S${r.status}${r.data ? ` ${r.data}` : ''}`;
+export const replyText = (r: SyringeOemReply) => `S${r.status}${r.data ? ` ${r.data}` : ''}`;
 
 /** "S96 3000" → { status: 96, data: "3000" }. */
-export function parseReplyText(text: string): KeytoReply | undefined {
+export function parseReplyText(text: string): SyringeOemReply | undefined {
   const m = /^S(\d+)(?: (.*))?$/.exec(text.trim());
   return m ? { status: Number(m[1]), data: m[2] ?? '' } : undefined;
 }
@@ -77,7 +77,7 @@ export function parseReplyText(text: string): KeytoReply | undefined {
 export const isIdle = (status: number) => (status & 0x20) !== 0;
 export const errorCode = (status: number) => status & 0x0f;
 
-/** Keyto Table 6 (p. 18–19) and the SP30-Sn manual (p. 31–32), with what to do from the Keyto Q&A (p. 44). */
+/** Error codes (p. 31–32), with what to do about each. */
 export const ERRORS: Record<number, string> = {
   1: 'initialization error (plunger stuck? initialize again)',
   2: 'invalid command',
@@ -109,16 +109,16 @@ export function describeStatus(status: number): string {
 
 /** Reply wait. A reply is ~10 ms on the wire; the pump's own response time is a bench check. */
 export const DEFAULT_TIMEOUT_MS = 400;
-/** Q&A 3 and 4 (p. 43): at least 10 ms between frames. */
+/** Keyto p. 43: at least 10 ms between frames. */
 const GAP_MS = 12;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const buses = new WeakMap<SerialPort, KeytoBus>();
+const buses = new WeakMap<SerialPort, SyringeOemBus>();
 
-export class KeytoBus {
+export class SyringeOemBus {
   lastRawHex = '';
   onLog?: (dir: 'tx' | 'rx' | 'info', text: string) => void;
-  private users = new Set<KeytoTransport>();
+  private users = new Set<SyringeOemTransport>();
   private reader?: ReadableStreamDefaultReader<Uint8Array>;
   private readLoopDone?: Promise<void>;
   private rx: number[] = [];
@@ -128,10 +128,10 @@ export class KeytoBus {
   private closing = false;
   private sq = 0;
 
-  static for(port: SerialPort, options: SerialOptions): KeytoBus {
+  static for(port: SerialPort, options: SerialOptions): SyringeOemBus {
     let b = buses.get(port);
     if (!b) {
-      b = new KeytoBus(port, options);
+      b = new SyringeOemBus(port, options);
       buses.set(port, b);
     }
     return b;
@@ -142,7 +142,7 @@ export class KeytoBus {
     private options: SerialOptions,
   ) {}
 
-  async attach(user: KeytoTransport): Promise<void> {
+  async attach(user: SyringeOemTransport): Promise<void> {
     this.users.add(user);
     if (this.reader) return;
     this.opening ??= (async () => {
@@ -158,7 +158,7 @@ export class KeytoBus {
     }
   }
 
-  async detach(user: KeytoTransport): Promise<void> {
+  async detach(user: SyringeOemTransport): Promise<void> {
     this.users.delete(user);
     if (this.users.size) return;
     this.closing = true;
@@ -286,11 +286,11 @@ export class KeytoBus {
 }
 
 /** One syringe pump on a bus: the Transport a card uses. */
-export class KeytoTransport implements Transport {
+export class SyringeOemTransport implements Transport {
   readonly kind = 'serial' as const;
   onDisconnect?: () => void;
   onLog?: (dir: 'tx' | 'rx' | 'info', text: string) => void;
-  readonly bus: KeytoBus;
+  readonly bus: SyringeOemBus;
   private open_ = false;
 
   constructor(
@@ -300,7 +300,7 @@ export class KeytoTransport implements Transport {
     private timeoutMs = DEFAULT_TIMEOUT_MS,
   ) {
     addressChar(address); // throws on a bad address
-    this.bus = KeytoBus.for(port, options);
+    this.bus = SyringeOemBus.for(port, options);
   }
 
   get lastRawHex(): string {

@@ -15,7 +15,7 @@ Each existing module is a worked example. Read them in this order:
 | [`reglo-icc/`](reglo-icc/) | A different protocol, several channels on one card, values the app computes, safety rules generated per channel, a rule that watches *any* stirrer. |
 | [`innofluid-st-handypump/`](innofluid-st-handypump/) | A binary protocol (Modbus RTU, `core/modbus.ts`), several units on one cable (each card owns an address), a flow computed from rpm and the tubing, and a job the **app** times because the unit cannot (`nextStep`: a dose, or several at an interval). |
 | [`innofluid-labv1/`](innofluid-labv1/) | A second register map on the same transport, an init command that sets the unit's mode, and a rule that guards it. Both Innofluid modules share `shared/innofluid/` (simulator, rules, RS-485 wiring guide). |
-| [`aiiboom-sp30/`](aiiboom-sp30/) | A syringe pump: a unit that **moves to positions** rather than running at a speed, setpoints converted to the wire's units (`formatSetpoint` with `ctx`, `readSetpoint`), a switch built from settings (`switchCommand`), a rule that holds the plumbing, and a bus protocol with a safe resend (`core/keyto.ts`). |
+| [`sp30/`](sp30/) | A syringe pump: a unit that **moves to positions** rather than running at a speed, setpoints converted to the wire's units (`formatSetpoint` with `ctx`, `readSetpoint`), a switch built from settings (`switchCommand`), a rule that holds the plumbing, and a bus protocol with a safe resend (`core/syringeOem.ts`). |
 | [`_template/`](_template/) | The skeleton to copy, every field explained. |
 
 ## What is in a module folder
@@ -201,7 +201,7 @@ trip, or the last statuses. `peer()` makes a fake partner module for `withPeer` 
 - `formatSetpoint(sp, v, { set, intended, snapshot })`, `readSetpoint`, `switchCommand(sw, on, set)` — setpoints and switches
   whose commands are in other units or depend on settings (SP30 syringe pump: mL → increments, rate sent with each move,
   initialization through the waste port).
-- Bus units (several on one port, chosen by address in Add device): give the protocol a `bus` (see `MODBUS` and `KEYTO` in `core/protocol.ts`).
+- Bus units (several on one port, chosen by address in Add device): give the protocol a `bus` (see `MODBUS` and `SYRINGE_OEM` in `core/protocol.ts`).
 - `local: true` on a setpoint — a value the app keeps and sends inside another command (the SP30's dose and rates).
 - `doneText` on a switch — the unit ends it by itself when the job is done (the SP30's Dose, Purge); logged as that text.
 - `actions: [...]` — one-off buttons in a function's header: send one command and/or change the app's values

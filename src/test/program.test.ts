@@ -7,7 +7,7 @@ import { recordingToProgram } from '../core/recordingToProgram';
 import { getDriver } from '../modules';
 import { retControlVisc } from '../modules/ret-control-visc/module';
 import { eurostar60 } from '../modules/eurostar-60-control/module';
-import { sp30 } from '../modules/aiiboom-sp30/module';
+import { sp30 } from '../modules/sp30/module';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Run the program's clock: `seconds` of program time, 10× faster than real time. */
@@ -116,7 +116,7 @@ describe('running a program', () => {
 
   it('a syringe-pump dose waits until it is in; a hold pauses the pump and Resume finishes it', { timeout: 40_000 }, async () => {
     const app = new App(memoryRunStore());
-    const sp = await app.addDevice({ model: 'aiiboomSp30', label: 'Syringe', transport: sp30.simulate() });
+    const sp = await app.addDevice({ model: 'sp30', label: 'Syringe', transport: sp30.simulate() });
     sp.setSafetySetting('syringeMl', 0.5);
     sp.setSafetySetting('rateMax', 60);
     await sp.setSwitch('drive', true);
@@ -183,7 +183,7 @@ describe('recording → program → run again', () => {
 
   it('a syringe dose that ended by itself becomes a step that waits for "done"; values kept by the app join it', { timeout: 40_000 }, async () => {
     const app = new App(memoryRunStore());
-    const sp = await app.addDevice({ model: 'aiiboomSp30', label: 'Syringe', transport: sp30.simulate() });
+    const sp = await app.addDevice({ model: 'sp30', label: 'Syringe', transport: sp30.simulate() });
     sp.setSafetySetting('syringeMl', 0.5);
     sp.setSafetySetting('rateMax', 60);
     await sp.setSwitch('drive', true);

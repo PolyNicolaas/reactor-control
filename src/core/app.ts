@@ -1,7 +1,7 @@
 import { DeviceInstance, type DeviceEvent } from './device';
 import { Emitter } from './emitter';
 import { isBusLink, portConflict, transportFor } from './serialTransport';
-import { getDriver } from '../modules';
+import { currentModel, drivers, getDriver } from '../modules';
 import { detectDriver } from '../modules';
 import { probeBus, probeName, recognises } from './probe';
 import { CameraModule, type MediaOut } from '../camera/camera';
@@ -341,7 +341,15 @@ export class App {
   loadSaved(): PageConfig | undefined {
     try {
       const s = localStorage.getItem(CONFIG_KEY);
-      return s ? (JSON.parse(s) as PageConfig) : undefined;
+      if (!s) return undefined;
+      const cfg = JSON.parse(s) as PageConfig;
+      // Pages saved before a model or protocol was renamed (D78): use today's names.
+      for (const d of cfg.devices ?? []) {
+        d.model = currentModel(d.model);
+        const bus = drivers.find((x) => x.model === d.model && x.protocol?.bus)?.protocol;
+        if (bus && d.link) d.link.protocol = bus.id;
+      }
+      return cfg;
     } catch {
       return undefined;
     }
@@ -380,7 +388,7 @@ export class App {
       if (s.sim) {
         transport = getDriver(s.model).simulate();
       } else if (s.link && isBusLink(s.link)) {
-        // Bus pumps (Modbus, Keyto) on one cable share a port and have no name: ask each candidate port
+        // Bus pumps (Modbus, syringe OEM) on one cable share a port and have no name: ask each candidate port
         // whether a pump answers at this card's address. The port may already be used by another pump's card.
         const candidates = ports.filter((p) => {
           const i = p.getInfo();
