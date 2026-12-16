@@ -638,6 +638,39 @@ p.hot-badge { display: inline-block; margin: 4px 0; }
 .syringe-plunger { fill: var(--ink-2); }
 .syringe-text { font: 600 13px system-ui, sans-serif; fill: var(--ink); }
 
+/* ---------- peristaltic pump head picture (src/ui/views/peristalticHead.ts) ---------- */
+.head-svg { width: 100%; max-width: 340px; height: auto; }
+.head-body { fill: var(--tint); stroke: var(--line); stroke-width: 2; }
+.head-tube { fill: none; stroke: var(--ink-2); stroke-width: 13; opacity: 0.35; stroke-linecap: round; }
+.head-liquid { fill: none; stroke: var(--accent); stroke-width: 7; stroke-dasharray: 14 5; stroke-linecap: butt; }
+.head-hub { fill: var(--card); stroke: var(--ink-2); stroke-width: 2; }
+.head-arm { stroke: var(--ink-2); stroke-width: 5; }
+.head-roller { fill: var(--card); stroke: var(--ink); stroke-width: 2; }
+.head-axle { fill: var(--ink-2); }
+.head-arrow { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.head-svg.is-out .head-liquid { stroke: var(--warn); }
+.head-svg.is-out .head-arrow { fill: var(--warn); }
+.head-vessel { fill: var(--card); stroke: var(--ink-2); stroke-width: 2; }
+.head-end.role-flask .head-vessel { stroke: var(--accent); }
+.head-end.role-reagent .head-vessel { stroke: var(--good); }
+.head-label { font: 600 13px system-ui, sans-serif; text-anchor: middle; fill: var(--ink-2); }
+.head-end.role-flask .head-label { fill: var(--accent); }
+.head-end.role-reagent .head-label { fill: var(--good); }
+.head-turn { font: 600 12px system-ui, sans-serif; text-anchor: middle; fill: var(--ink-2); }
+.head-svg.is-turning .head-rotor { animation: head-spin var(--turn, 4s) linear infinite; }
+.head-svg.is-turning .head-liquid { animation: head-flow calc(var(--turn, 4s) / 15) linear infinite; }
+.head-svg.is-turning.is-ccw .head-rotor, .head-svg.is-turning.is-ccw .head-liquid { animation-direction: reverse; }
+@keyframes head-spin { to { transform: rotate(360deg); } }
+@keyframes head-flow { to { stroke-dashoffset: -19; } }
+@media (prefers-reduced-motion: reduce) { .head-svg .head-rotor, .head-svg .head-liquid { animation: none !important; } }
+.valve-caption.is-warning { color: var(--warn); font-weight: 600; }
+.head-ask { margin: 0; font-weight: 600; font-size: 14px; }
+.head-ask[hidden], .head-buttons [hidden] { display: none; }
+.head-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.head-buttons button { min-height: 40px; }
+.device-panel .fn .sp-wide .sp-input input { width: 104px; }
+.status[data-state='waiting'] { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+
 /* ---------- scale with the window (2026-12-09) ----------
    Grid and flex items default to their content's minimum width. The chart plot is drawn at the width it
    finds on load, so without these the page could never get narrower than its first width and scrolled

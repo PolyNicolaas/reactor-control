@@ -287,6 +287,7 @@ export class ProgramRunner {
     if (a.dose) {
       const spec = mainSpecs(dev.driver, this.binding[role]!.fn).group!.dose!;
       if (dev.snapshot.switches[spec.switch]) throw new Error(`${spec.switch} is already on: a dose needs it off at the start`);
+      for (const [k, v] of Object.entries(spec.also ?? {})) await dev.setSetpoint(k, v, 'program');
       await dev.setSetpoint(spec.rate, a.dose.rate, 'program');
       if (spec.volume) {
         await dev.setSetpoint(spec.volume, a.dose.ml, 'program');

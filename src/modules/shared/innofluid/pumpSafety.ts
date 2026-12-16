@@ -11,13 +11,16 @@ import type { SafetyRule, SafetySetting } from '../../../core/types';
 export const pumping = (s: { switches: Record<string, boolean>; values: Record<string, number | undefined> }) =>
   !!s.switches.run || s.values.running === 1;
 
+/** True while a dose the app times is going on: pumping, or waiting for the next of several (HandyPump; 3 = paused). */
+const dosingNow = (s: { values: Record<string, number | undefined> }) => s.values.doseState === 1 || s.values.doseState === 2;
+
 /** Stop the pump once it has dispensed its maximum. `extra` adds settings that live with it (calibration). */
-export function volumeLimit(extra: SafetySetting[] = [], why = ''): SafetyRule {
+export function volumeLimit(extra: SafetySetting[] = [], why = '', switches = ['run']): SafetyRule {
   return {
     key: 'volume',
     label: 'Volume limit',
     why: `A pump left running fills the flask past what the reaction (or the flask) can take. This stops the pump at a set volume. "Dispensed" is the app's estimate from the set rate and the time the pump ran, so calibrate and keep a margin.${why}`,
-    switches: ['run'],
+    switches,
     defaultOn: false, // the right volume depends on the reaction; turn it on and set it per run
     settings: [
       { key: 'volumeMax', label: 'Max dispensed', unit: 'mL', default: 10, min: 0.1, max: 5000, step: 0.1, hint: 'Pump stops at this volume.' },
@@ -29,7 +32,7 @@ export function volumeLimit(extra: SafetySetting[] = [], why = ''): SafetyRule {
       const max = set.volumeMax;
       const v = s.values.dispensed ?? 0;
       if (v >= max) return { state: 'trip', text: `Dispensed ${v.toFixed(2)} mL, limit ${max} mL` };
-      return { state: v >= max * 0.9 ? 'near' : pumping(s) ? 'ok' : 'idle', text: `${v.toFixed(2)} of ${max} mL` };
+      return { state: v >= max * 0.9 ? 'near' : pumping(s) || dosingNow(s) ? 'ok' : 'idle', text: `${v.toFixed(2)} of ${max} mL` };
     },
   };
 }
@@ -38,14 +41,15 @@ export function volumeLimit(extra: SafetySetting[] = [], why = ''): SafetyRule {
 export const noStirring: SafetyRule = {
   key: 'noStirring',
   label: 'Dose only while stirring',
-  why: 'Reagent added to an unstirred flask pools, then reacts all at once when stirring resumes (runaway exotherm). With a stirrer on the page, the pump stops when nothing is stirring. Any module that provides "stirrer" counts: an overhead stirrer or the hotplate\'s magnetic stirrer.',
+  why: 'Reagent added to an unstirred flask pools, then reacts all at once when stirring resumes (runaway exotherm). With a stirrer connected, the pump stops when nothing is stirring (without one, this rule is not engaged). Any module that provides "stirrer" counts: an overhead stirrer or the hotplate\'s magnetic stirrer.',
   switches: ['run'],
   withPeer: 'stirrer',
   watchesActivity: 'stirring',
   watchNote: 'When nothing on the page has stirred for {noStirS} s, this pump stops dosing.',
   settings: [{ key: 'noStirS', label: 'Stop dosing after no stirring for', unit: 's', default: 5, min: 1, max: 120, step: 1 }],
   evaluate({ s, set, peers, mem, now }) {
-    const dosing = pumping(s);
+    // Between two doses of a series it counts too: the next one would start into an unstirred flask.
+    const dosing = pumping(s) || dosingNow(s);
     const stirring = peers.filter((p) => p.live && p.active('stirring'));
     if (stirring.length) {
       mem.since = undefined;
@@ -79,7 +83,7 @@ export const runReading: SafetyRule = {
     if (s.values.running !== undefined) mem.lastSeen = now;
     const last = (mem.lastSeen as number | undefined) ?? now;
     mem.lastSeen = last;
-    if (!s.switches.run) return { state: 'idle', text: s.values.running === undefined ? 'Pump off · no run reading yet' : 'Pump off' };
+    if (!s.switches.run && s.values.doseState !== 1) return { state: 'idle', text: s.values.running === undefined ? 'Pump off · no run reading yet' : 'Pump off' };
     const gone = Math.round((now - last) / 1000);
     if (s.values.running !== undefined) return { state: 'ok', text: `Pump reports ${s.values.running === 1 ? 'running' : 'stopped'}` };
     if (now - last >= set.runLostS * 1000) return { state: 'trip', text: `No run reading for ${gone} s with the pump on` };

@@ -97,7 +97,7 @@ Cards, polling, chart, STOP ALL, recording and the safety engine pick it up auto
 | `src/core/keyto.ts` | Keyto OEM protocol (syringe pumps): STX…ETX frames, XOR checksum, sequence number and REPEAT bit (a lost reply is resent without a double move), status byte and error codes in words; one bus per port |
 | `src/core/serialTransport.ts` | Web Serial: one command in flight, line and one-character replies, timeouts, dropping late replies |
 | `src/core/probe.ts` | Asks an unknown port what it is, trying each protocol's settings; checks a Modbus pump answers at its address |
-| `src/core/device.ts` | One unit: connect, polling, setpoints with read-back, switches, stop, release, the safety engine (rules, trips, reset) |
+| `src/core/device.ts` | One unit: connect, polling, setpoints with read-back, switches, stop, release, the safety engine (rules, trips, reset), jobs the app times (`nextStep`, D76) |
 | `src/core/app.ts` | Units on the page, saved page setup, 1 s sampler, always-on recording (D73) |
 | `src/core/program.ts` | Programs (D74): the `.reactor.json` format, units, a role's step entry, file checks |
 | `src/core/programRunner.ts` | Runs a program: roles → units, setup check, steps, ramps, doses, Hold/Resume/Skip/Stop |

@@ -38,12 +38,28 @@
 | Exceptions | function + 80H, then 01 illegal function, 02 illegal data address, 03 illegal data value, 06 pump busy | sheet p. 2–3 |
 | Pump-side pins | 15-pin connector, pin 5 A+, pin 4 B− (no ground pin named) | manual p. 3–4, 8 |
 
+## Tubing
+
+HandyPump01 head, 1.6 mm wall, water ([Drifton product page](https://www.drifton.eu/shop/8-basic-peristaltic-pumps/2569-st-handypump-peristaltic-pump/), read 2026-12-15; the same table on other resellers' pages). mL per turn = top flow ÷ 300 rpm.
+
+| Tubing | Inner diameter (mm) | Flow at 0.1–300 rpm (mL/min) | mL per turn |
+| --- | --- | --- | --- |
+| 13# | 0.8 | 0.0033–10.03 | 0.0334 |
+| 14# | 1.6 | 0.0187–56.09 | 0.1870 |
+| 19# | 2.4 | 0.0371–111.17 | 0.3706 |
+| 16# | 3.1 | 0.0636–190.76 | 0.6359 |
+| 25# | 4.8 | 0.1219–365.69 | 1.2190 |
+
+Flow does not grow with the square of the diameter over this range, so the app uses these five points and interpolates between
+them (`tubing.ts`). The tube runs over the top of the rotor and leaves the head on the left and the right (product photo), so
+clockwise seen from the front should move liquid from left to right: **bench check below**.
+
 ## Registers
 
 | Register (dec / hex) | Name | Values | Type | Used by app | Status |
 | --- | --- | --- | --- | --- | --- |
 | 1000 / 03E8 | Start/stop | 1 start, 0 stop | uint16 | switch **Pump** (`W1000=1`/`=0`), Stop all; read every poll as **running** (`R1000`) | write: manual; **read: not in the sheet — check** |
-| 1001 / 03E9 | Direction | 1 clockwise, 0 counter-clockwise | uint16 | read every 10 polls (`R1001`), recorded; identify read on connect; **never written** | read: **check** |
+| 1001 / 03E9 | Direction | 1 clockwise, 0 counter-clockwise | uint16 | read every poll (`R1001`), recorded; identify read on connect; written by *Reverse* while the pump is stopped | read: **check** |
 | 1002 / 03EA | Run speed | 0.1–600 rpm (drive: 300) | float | setpoint **Speed** (`WF1002=…`), read back (`RF1002`) | write: manual; read: **check** |
 
 Worked examples (p. 3–4), all reproduced by `src/test/modbus.test.ts`: start `01 06 03 E8 00 01 C8 7A`; stop
@@ -52,14 +68,15 @@ Worked examples (p. 3–4), all reproduced by `src/test/modbus.test.ts`: start `
 
 ## How the app drives it (why)
 
-- **No tubing or flow registers** in this sheet, so the pump only knows rpm. The app shows Flow = speed × **mL per
-  revolution**, a setting on the *Volume limit* rule (default 1.22 mL/rev = 25# tubing at its datasheet maximum, so
-  Dispensed reads high on smaller tubing and the limit stops early). Calibrate per tubing: 60 s at 100 rpm, weigh,
-  mL ÷ 100.
+- **No tubing or flow registers** in this sheet, so the pump only knows rpm. The app shows Flow = speed × **mL per turn**,
+  filled in from the tubing's inner diameter (table above) and open to calibration (D76). With no tubing set it assumes the
+  largest (1.22), so Dispensed reads high.
+- **No volume register either** (timed dispensing exists only on the keypad, manual p. 2–3): the app times every dose itself
+  with start, stop and speed. If the page, the Pi or the cable fails during a dose, the pump keeps turning.
 - **Running is read, not assumed.** Every rule uses register 1000's reply as well as the card's switch. If the pump
   cannot be read (the sheet only shows writes), *Run reading* stops the pump after 10 s with it switched on —
   i.e. the module is not usable until the reads work. This is the first bench check.
-- **Direction is never written**: set it on the pump so the reagent goes into the reactor.
+- **Direction is written** (`W1001`) only when the user presses Reverse, with the pump stopped (D76).
 
 ## Bench checks
 
@@ -73,7 +90,11 @@ Worked examples (p. 3–4), all reproduced by `src/test/modbus.test.ts`: start `
 - [ ] Speed written above 300 rpm: exception 03 or clamped?
 - [ ] Do address and speed survive a power cycle?
 - [ ] Does broadcast (address 0) `W1000=0` stop both HandyPumps? (Not used by the app; useful to know.)
-- [ ] mL per revolution for the tubing we fit, each pump.
+- [ ] mL per turn for the tubing we fit, each pump: set the diameter, dose 10 mL into a tared vial, weigh, correct *mL per turn*.
+- [ ] Direction: with `R1001` = 1 the rotor turns clockwise seen from the front, and liquid leaves at the right end as on the card's picture. If not, *Swap tube ends*, and note it here.
+- [ ] Does the pump take `W1001` while stopped, and does its own Reverse key show in `R1001`?
+- [ ] Back-suction (pump setting, 0–999°) is 0: otherwise every stop, so every dose, draws a little back.
+- [ ] Delay from Stop sent to the rotor standing still (a dose runs over by that much).
 
 ## Questions
 

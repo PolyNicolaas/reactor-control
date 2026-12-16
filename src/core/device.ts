@@ -69,6 +69,15 @@ export class DeviceInstance {
   history: Sample[] = [];
   private ruleMem: Record<string, Record<string, unknown>> = {};
   private armedWith: Record<string, string> = {};
+  /** Partner units each rule was last evaluated with (ids). */
+  private engaged: Record<string, string[]> = {};
+  /** Writes by a person, a program or a safety stop under way: the app's own job waits for them. */
+  private hands = 0;
+  /** Counts stops, so a start made of several commands gives up when a stop was pressed in between. */
+  private stops = 0;
+  private jobTimer?: ReturnType<typeof setTimeout>;
+  private jobBusy = false;
+  private jobRetryAt = 0;
   /** Last reading of the driver's `hot` key and when it was taken (survives a disconnect). */
   lastHot?: { v: number; t: number };
   private lastOffSent: Record<string, number> = {};
@@ -87,6 +96,7 @@ export class DeviceInstance {
     public pollMs = 1000,
   ) {
     for (const sw of driver.switches) this.snapshot.switches[sw.key] = false;
+    for (const sp of driver.setpoints) if (sp.initial !== undefined) this.adopt({ [sp.key]: sp.initial });
     this.attach(transport);
   }
 
@@ -289,17 +299,7 @@ export class DeviceInstance {
     if (this.driver.derive && this.responding) {
       const before = { ...this.snapshot.switches };
       this.driver.derive(this.snapshot, dt, this.safetyValues());
-      for (const sw of this.driver.switches) {
-        if (before[sw.key] && !this.snapshot.switches[sw.key] && sw.doneText) {
-          this.log('info', sw.doneText);
-          this.changes.emit(sw.doneText.toLowerCase());
-          this.record('switch', sw.key, 0, 'unit', sw.doneText);
-        } else if (before[sw.key] && !this.snapshot.switches[sw.key]) {
-          this.log('error', `${this.specLabel(sw)} stopped on the unit itself (keypad, overload or end of a dose)`);
-          this.changes.emit(`${this.specLabel(sw).toLowerCase()} stopped on the unit`);
-          this.record('switch', sw.key, 0, 'unit', `${this.specLabel(sw)} stopped on the unit`);
-        }
-      }
+      this.reportEnded(before);
     }
     if (this.responding) {
       const t = Date.now();
@@ -323,6 +323,95 @@ export class DeviceInstance {
       // Not answering: only rules written for that case run (a pump's Run reading). Their stop is sent and
       // repeated every 5 s, so it goes through the moment the unit answers again.
       await this.checkSafety(true);
+    }
+    this.planJob();
+  }
+
+  /** Log switches that went off by themselves: a job that finished, or a stop on the unit. */
+  private reportEnded(before: Record<string, boolean>): void {
+    for (const sw of this.driver.switches) {
+      if (!before[sw.key] || this.snapshot.switches[sw.key]) continue;
+      if (sw.doneText) {
+        this.log('info', sw.doneText);
+        this.changes.emit(sw.doneText.toLowerCase());
+        this.record('switch', sw.key, 0, 'unit', sw.doneText);
+      } else {
+        this.log('error', `${this.specLabel(sw)} stopped on the unit itself (keypad, overload or end of a dose)`);
+        this.changes.emit(`${this.specLabel(sw).toLowerCase()} stopped on the unit`);
+        this.record('switch', sw.key, 0, 'unit', `${this.specLabel(sw)} stopped on the unit`);
+      }
+    }
+  }
+
+  // ----- jobs the app times (DeviceDriver.nextStep) -----
+
+  private ctx() {
+    return { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
+  }
+
+  /** Take over setpoints changed by a command that was not "Set": the card shows them as applied. */
+  private adopt(sets: Record<string, number> | void): void {
+    for (const [k, v] of Object.entries(sets ?? {})) {
+      this.intended[k] = v;
+      this.snapshot.setpoints[k] = v;
+      this.lastWrite[k] = Date.now();
+      delete this.pending[k];
+    }
+  }
+
+  /** Values of `persist` setpoints (how the unit is set up), saved with the page. */
+  get kept(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const sp of this.driver.setpoints) if (sp.persist && this.intended[sp.key] !== undefined) out[sp.key] = this.intended[sp.key];
+    return out;
+  }
+  set kept(v: Record<string, number>) {
+    this.adopt(Object.fromEntries(this.driver.setpoints.filter((sp) => sp.persist && v[sp.key] !== undefined).map((sp) => [sp.key, v[sp.key]])));
+  }
+
+  /** Runs `fn` with the app's own job held back, then plans the job again from the new state. */
+  private async byHand<T>(fn: () => Promise<T>): Promise<T> {
+    this.hands++;
+    try {
+      return await fn();
+    } finally {
+      this.hands--;
+      this.planJob();
+    }
+  }
+
+  private planJob(): void {
+    clearTimeout(this.jobTimer);
+    if (!this.driver.nextStep || this.jobBusy || this.hands || !this.connected) return;
+    const step = this.driver.nextStep(this.ctx(), Date.now());
+    if (!step) return;
+    this.jobTimer = setTimeout(() => void this.runJobStep(), Math.max(0, Math.max(step.at, this.jobRetryAt) - Date.now()));
+  }
+
+  private async runJobStep(): Promise<void> {
+    if (this.jobBusy || this.hands || !this.connected) return; // whoever is writing plans again when done
+    const step = this.driver.nextStep!(this.ctx(), Date.now());
+    if (!step) return;
+    if (step.at > Date.now()) return this.planJob();
+    this.jobBusy = true;
+    try {
+      if (step.command) await this.send(step.command);
+      const before = { ...this.snapshot.switches };
+      this.adopt(step.apply(this.snapshot, Date.now()));
+      if (step.log) {
+        this.log('info', step.log);
+        this.changes.emit(step.log.toLowerCase());
+      }
+      this.reportEnded(before);
+      this.jobRetryAt = 0;
+    } catch (e) {
+      // Tried again: soon while the unit answers, less often while it does not (a shared cable is kept free).
+      this.log('error', `${step.log ?? step.command}: ${(e as Error).message}; trying again`);
+      this.jobRetryAt = Date.now() + (this.responding ? 300 : 2000);
+    } finally {
+      this.jobBusy = false;
+      this.changed.emit(this);
+      this.planJob();
     }
   }
 
@@ -351,17 +440,33 @@ export class DeviceInstance {
     };
   }
 
+  /**
+   * The units a `withPeer` rule works with right now (D77): those on the page that provide the capability and are
+   * actually there, i.e. connected and answering. A card whose unit is unplugged or switched off does not engage
+   * the rule, and a simulated unit never counts for a real one. But a partner that drops out WHILE the rule is
+   * watching (dosing, heating) stays until the rule has nothing to watch: losing the stirrer mid-dose must stop
+   * the pump, not quietly switch the interlock off.
+   */
+  partners(rule: SafetyRule): DeviceInstance[] {
+    if (!rule.withPeer) return [];
+    const st = this.ruleStatus[rule.key]?.state;
+    const watching = st === 'ok' || st === 'near' || st === 'trip';
+    return this.peers().filter((p) =>
+      p !== this &&
+      (p.driver.provides ?? []).includes(rule.withPeer!) &&
+      (p.transport.kind !== 'sim' || this.transport.kind === 'sim') &&
+      ((p.connected && p.responding) || (watching && !!this.engaged[rule.key]?.includes(p.id))));
+  }
+
   private context(rule: SafetyRule, now: number, mem = (this.ruleMem[rule.key] ??= {})): RuleContext {
-    const peers = rule.withPeer
-      ? this.peers().filter((p) => p !== this && (p.driver.provides ?? []).includes(rule.withPeer!)).map((p) => p.peerView())
-      : [];
+    const peers = this.partners(rule).map((p) => p.peerView());
     return { s: this.snapshot, history: this.history, set: this.safetyValues(), mem, now, peers };
   }
 
-  /** Evaluate one rule. Rules with `withPeer` are idle while no such module is on the page. */
+  /** Evaluate one rule. Rules with `withPeer` are idle while no such unit is present. */
   private evaluate(rule: SafetyRule, now: number, mem?: Record<string, unknown>): RuleStatus {
     const ctx = this.context(rule, now, mem);
-    if (rule.withPeer && !ctx.peers.length) return { state: 'idle', text: `Armed when a module that provides "${rule.withPeer}" is on this page` };
+    if (rule.withPeer && !ctx.peers.length) return { state: 'idle', text: `Not engaged: no ${rule.withPeer.replace(/-/g, ' ')} connected` };
     return rule.evaluate(ctx);
   }
 
@@ -376,9 +481,11 @@ export class DeviceInstance {
     for (const rule of this.driver.safety?.rules ?? []) {
       if (silentOnly && !rule.whileSilent) continue;
       if (rule.withPeer) {
-        const with_ = this.peers().filter((p) => p !== this && (p.driver.provides ?? []).includes(rule.withPeer!)).map((p) => p.label).join(', ');
+        const partners = this.partners(rule);
+        this.engaged[rule.key] = partners.map((p) => p.id);
+        const with_ = partners.map((p) => p.label).join(', ');
         if (with_ !== (this.armedWith[rule.key] ?? '')) {
-          this.log('info', with_ ? `Safety rule "${rule.label}" armed (with ${with_})` : `Safety rule "${rule.label}" disarmed (no ${rule.withPeer} on the page)`);
+          this.log('info', with_ ? `Safety rule "${rule.label}" armed (with ${with_})` : `Safety rule "${rule.label}" disarmed (no ${rule.withPeer} connected)`);
           this.armedWith[rule.key] = with_;
         }
       }
@@ -399,6 +506,8 @@ export class DeviceInstance {
       if (!fresh && now - (this.lastOffSent[rule.key] ?? 0) < 5000) continue;
       if (fresh) this.tripped[rule.key] = reason;
       this.lastOffSent[rule.key] = now;
+      this.stops++;
+      this.hands++; // the app's own job must not start the unit between these stops
       for (const key of rule.switches) {
         const sw = this.driver.switches.find((x) => x.key === key);
         if (!sw) continue;
@@ -411,6 +520,7 @@ export class DeviceInstance {
           this.log('error', `Safety stop could not send ${sw.off}: ${(e as Error).message}`);
         }
       }
+      this.hands--;
       if (fresh) {
         const names = [...new Set(rule.switches.map((k) => this.driver.switches.find((x) => x.key === k)?.label ?? k))].join(', ').toLowerCase();
         this.log('error', `SAFETY STOP (${rule.label}): ${names} off. ${reason}`);
@@ -480,6 +590,7 @@ export class DeviceInstance {
       if (other === this) continue;
       for (const rule of other.driver.safety?.rules ?? []) {
         if (!rule.withPeer || !mine.includes(rule.withPeer)) continue;
+        if (!other.connected || !other.partners(rule).includes(this)) continue; // not engaged with this unit
         out.push({ dev: other, rule, on: other.isRuleOn(rule), status: other.ruleStatus[rule.key], note: other.fillNote(rule.watchNote ?? rule.why) });
       }
     }
@@ -668,6 +779,10 @@ export class DeviceInstance {
   }
 
   async setSetpoint(key: string, value: number, source: ChangeSource = 'person'): Promise<void> {
+    return this.byHand(() => this.writeSetpoint(key, value, source));
+  }
+
+  private async writeSetpoint(key: string, value: number, source: ChangeSource): Promise<void> {
     const v = this.checkSetpoint(key, value);
     const sp = this.driver.setpoints.find((s) => s.key === key)!;
     this.pending[key] = v;
@@ -678,12 +793,15 @@ export class DeviceInstance {
       delete this.pending[key];
       this.log('info', `${sp.label} set to ${v} ${sp.unit} (kept by the app, sent with the next command that uses it)`);
       this.record('setpoint', key, v, source, `${this.specLabel(sp)} set to ${v} ${sp.unit}`);
+      const also = this.driver.localSet?.(key, v) ?? {};
+      this.adopt(also);
+      for (const [k, x] of Object.entries(also)) this.log('info', `${this.driver.setpoints.find((s) => s.key === k)?.label ?? k} now ${x} (follows ${sp.label.toLowerCase()})`);
       this.changed.emit(this);
       return;
     }
     this.changed.emit(this);
     try {
-      const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
+      const ctx = this.ctx();
       await this.send(this.driver.formatSetpoint ? this.driver.formatSetpoint(sp, v, ctx) : `${sp.cmd} ${v}`);
     } catch (e) {
       delete this.pending[key];
@@ -695,46 +813,65 @@ export class DeviceInstance {
   }
 
   async setSwitch(key: string, on: boolean, source: ChangeSource = 'person'): Promise<void> {
+    return this.byHand(() => this.writeSwitch(key, on, source));
+  }
+
+  /** Send commands in order, giving up if a stop was pressed after the first one. */
+  private async sendAll(cmds: string | string[], retryLater = false): Promise<void> {
+    const list = Array.isArray(cmds) ? cmds : [cmds];
+    const stops = this.stops;
+    for (let i = 0; i < list.length; i++) {
+      // A later command may meet the unit still finishing the one before (a valve turn after a stop): retry.
+      for (let tries = 0; ; tries++) {
+        if (this.stops !== stops) throw new Error('Stopped before it had started');
+        try {
+          await this.send(list[i]);
+          break;
+        } catch (e) {
+          if (!retryLater || i === 0 || tries >= 10) throw e;
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
+    }
+  }
+
+  private async writeSwitch(key: string, on: boolean, source: ChangeSource): Promise<void> {
     const sw = this.driver.switches.find((s) => s.key === key);
     if (!sw) throw new Error(`No switch ${key}`);
     if (on) {
       const lock = this.lockedBy(key);
       if (lock) throw new Error(`${sw.label} is locked out by a safety stop: ${lock}. Reset it on the card first.`);
     }
-    const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
-    await this.send(this.driver.switchCommand ? this.driver.switchCommand(sw, on, ctx) : on ? sw.on : sw.off);
+    const ctx = this.ctx();
+    const cmds = this.driver.switchCommand ? this.driver.switchCommand(sw, on, ctx) : on ? sw.on : sw.off;
+    if (!on) this.stops++;
+    await this.sendAll(cmds);
     if (on && !this.snapshot.switches[key]) this.switchedOnAt[key] = Date.now();
     this.snapshot.switches[key] = on;
+    this.adopt(this.driver.switched?.(sw, on, ctx, Date.now()));
     this.record('switch', key, on ? 1 : 0, source, `${this.specLabel(sw)} ${on ? 'on' : 'off'}`);
     this.changed.emit(this);
   }
 
   /** Run a one-off action (a card button). Throws with a readable message if it cannot. */
   async runAction(key: string, source: ChangeSource = 'person'): Promise<void> {
+    return this.byHand(() => this.doAction(key, source));
+  }
+
+  private async doAction(key: string, source: ChangeSource): Promise<void> {
     const a = this.driver.actions?.find((x) => x.key === key);
     if (!a) throw new Error(`No action ${key}`);
     const on = (a.blockedBy ?? []).find((k) => this.snapshot.switches[k]);
     if (on) throw new Error(`${a.label}: switch ${this.driver.switches.find((s) => s.key === on)?.label ?? on} off first.`);
     const lock = a.lockedOutWith ? this.lockedBy(a.lockedOutWith) : undefined;
     if (lock) throw new Error(`${a.label}: locked out by a safety stop (${lock}). Reset it on the card first.`);
+    const ctx = this.ctx();
     if (a.command) {
-      const ctx = { set: this.safetyValues(), intended: this.intended, snapshot: this.snapshot };
       const cmds = a.command(ctx);
-      const list = Array.isArray(cmds) ? cmds : [cmds];
-      for (let i = 0; i < list.length; i++) {
-        // A later command may meet the unit still finishing the one before (a valve turn after a stop): retry.
-        for (let tries = 0; ; tries++) {
-          try {
-            await this.send(list[i]);
-            break;
-          } catch (e) {
-            if (i === 0 || tries >= 10) throw e;
-            await new Promise((r) => setTimeout(r, 300));
-          }
-        }
-      }
+      if (a.pauses) this.stops++;
+      await this.sendAll(cmds, true);
     }
-    a.apply?.(this.snapshot);
+    this.adopt(a.apply?.(this.snapshot, ctx));
     this.record('action', key, undefined, source, a.logText);
     this.log('info', a.logText);
     this.changes.emit(a.logText.toLowerCase());
@@ -749,6 +886,11 @@ export class DeviceInstance {
 
   /** Sends every stop command. Returns the ones that failed (empty when all went out). */
   async stopAll(): Promise<string[]> {
+    this.stops++;
+    return this.byHand(() => this.sendStops());
+  }
+
+  private async sendStops(): Promise<string[]> {
     const failed: string[] = [];
     for (const cmd of this.driver.stopCommands) {
       try {
@@ -786,6 +928,11 @@ export class DeviceInstance {
 
   async disconnect(release: boolean): Promise<void> {
     this.polling = false;
+    clearTimeout(this.jobTimer);
+    if (release) {
+      this.stops++;
+      this.hands++; // for good: a removed unit's job never sends again
+    }
     if (release && this.connected) {
       // Removing a unit from the page stops it before handing it back to local control.
       for (const cmd of [...this.driver.stopCommands, ...(this.driver.releaseCommand ? [this.driver.releaseCommand] : [])]) {

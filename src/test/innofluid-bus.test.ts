@@ -177,7 +177,7 @@ describe('three Innofluid pumps on one RS-485 cable (whole app)', () => {
     const b = track(bench());
     const [a] = await b.all();
     a.setSafetySetting('runLostS', 60);
-    a.setSafetySetting('mlPerRev', 1);
+    await a.setSetpoint('mlPerRev', 1);
     await a.setSetpoint('speed', 60); // 60 mL/min = 1 mL/s
     const t0 = Date.now();
     await a.setSwitch('run', true);
@@ -258,7 +258,7 @@ describe('three Innofluid pumps on one RS-485 cable (whole app)', () => {
       const missing = await app2.restore();
       expect(missing).toEqual([]);
       expect(app2.devices.map((d) => [d.label, d.link?.address])).toEqual([['Pump A', 1], ['Pump B', 2], ['Pump C', 3]]);
-      expect(app2.devices[0].safetySettings.mlPerRev).toBe(0.25);
+      expect(app2.devices[0].snapshot.setpoints.mlPerRev).toBe(0.25); // saved as a safety setting before D76, carried over
       for (const d of app2.devices) d.pollMs = 100;
       await wait(500);
       for (const d of app2.devices) expect(d.connected && d.responding, d.label).toBe(true);

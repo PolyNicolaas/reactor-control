@@ -1,4 +1,4 @@
-import { savedSafety } from '../core/app';
+import { savedKept, savedSafety } from '../core/app';
 import type { App, SavedDevice } from '../core/app';
 import type { DeviceInstance } from '../core/device';
 import { describePort, serialSupported, transportFor } from '../core/serialTransport';
@@ -164,7 +164,7 @@ export async function reconnectSaved(app: App, s: SavedDevice): Promise<void> {
     if (owner) throw new Error(`That port is already used by "${owner.label}".`);
     app.forgetMissing(s.id);
     const drv = getDriver(s.model);
-    await app.addDevice({ model: s.model, label: s.label, id: s.id, color: s.color, limits: s.limits, link: s.link, groupLabels: s.groupLabels, safety: savedSafety(s), rulesOn: s.rulesOn, lastHot: s.lastHot, transport: transportFor(port, s.link ?? defaultLink(drv)) });
+    await app.addDevice({ model: s.model, label: s.label, id: s.id, color: s.color, limits: s.limits, link: s.link, groupLabels: s.groupLabels, safety: savedSafety(s), rulesOn: s.rulesOn, lastHot: s.lastHot, kept: savedKept(s), transport: transportFor(port, s.link ?? defaultLink(drv)) });
   } catch (e) {
     if ((e as Error).name !== 'NotFoundError') toast((e as Error).message, 'error');
   }
