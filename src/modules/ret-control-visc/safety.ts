@@ -16,7 +16,7 @@ import type { DeviceSnapshot, ModuleSafety, RuleContext, RuleStatus, SafetyRule,
 //   so a wrong guess in a dynamic rule can only cause a false trip, never a missed one.
 // - Rules act on READINGS, not on what the app thinks it switched on: heating started on the keypad
 //   is caught too (see heating()).
-// - Rule 7 watches another module (withPeer). It is armed only while one is on the page.
+// - Rule 7 watches another module (withPeer). It is engaged only while one is connected (D77).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 const NOT_FALLING_AFTER_S = 20;   // compare with the plate at least this long ago
@@ -277,7 +277,7 @@ const steadyGap: SafetyRule = {
 const stirringLost: SafetyRule = {
   key: 'stirringLost',
   label: 'Overhead stirring',
-  why: 'With an overhead stirrer on the page, heating an unstirred flask makes hot spots and can bump. If the stirrer stops while heating (switched off, stalled, error, or not answering), the heater goes off too. Armed only while an overhead stirrer is on the page; any module that provides "overhead-stirrer" counts.',
+  why: 'With an overhead stirrer connected, heating an unstirred flask makes hot spots and can bump. If the stirrer stops while heating (switched off, stalled, error, or not answering), the heater goes off too. Engaged only while an overhead stirrer is connected; any module that provides "overhead-stirrer" counts.',
   switches: ['heater'],
   withPeer: 'overhead-stirrer',
   watchesActivity: 'stirring',

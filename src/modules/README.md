@@ -13,7 +13,7 @@ Each existing module is a worked example. Read them in this order:
 | [`eurostar-60-control/`](eurostar-60-control/) | **Start here.** The smallest complete module: readings, one setpoint, one switch, one safety rule, simulator, tests. |
 | [`ret-control-visc/`](ret-control-visc/) | Readings that are only valid in some states, software tare, eight safety rules (static, learning, one that watches another module), HOT warning, a caution list. |
 | [`reglo-icc/`](reglo-icc/) | A different protocol, several channels on one card, values the app computes, safety rules generated per channel, a rule that watches *any* stirrer. |
-| [`innofluid-st-handypump/`](innofluid-st-handypump/) | A binary protocol (Modbus RTU, `core/modbus.ts`), several units on one cable (each card owns an address), a flow computed from rpm with a user setting (`derive(s, dt, set)`). |
+| [`innofluid-st-handypump/`](innofluid-st-handypump/) | A binary protocol (Modbus RTU, `core/modbus.ts`), several units on one cable (each card owns an address), a flow computed from rpm and the tubing, and a job the **app** times because the unit cannot (`nextStep`: a dose, or several at an interval). |
 | [`innofluid-labv1/`](innofluid-labv1/) | A second register map on the same transport, an init command that sets the unit's mode, and a rule that guards it. Both Innofluid modules share `shared/innofluid/` (simulator, rules, RS-485 wiring guide). |
 | [`aiiboom-sp30/`](aiiboom-sp30/) | A syringe pump: a unit that **moves to positions** rather than running at a speed, setpoints converted to the wire's units (`formatSetpoint` with `ctx`, `readSetpoint`), a switch built from settings (`switchCommand`), a rule that holds the plumbing, and a bus protocol with a safe resend (`core/keyto.ts`). |
 | [`_template/`](_template/) | The skeleton to copy, every field explained. |
@@ -105,7 +105,7 @@ const myRule: SafetyRule = {
   defaultOn: false,              // on/off toggle on the card; false when the right setting depends on the run
   required: false,               // true = cannot be turned off (the static floor)
   whileSilent: false,            // true = also runs while the unit does not answer (a rule about missing replies)
-  withPeer: undefined,           // or e.g. 'stirrer': only armed while such a module is on the page
+  withPeer: undefined,           // or e.g. 'stirrer': only engaged while such a unit is connected
   watchesActivity: undefined,    // with withPeer: the partner's activity it depends on, e.g. 'stirring'
   watchNote: undefined,          // with withPeer: shown on the partner's card under "Watched by"; {torqueMax} is filled in
   evaluate({ s, history, set, mem, now, peers }) {
@@ -150,12 +150,15 @@ applies, e.g. Dispensed back to 0 (`reglo-icc/safety.ts`).
 
 ### Rules that know about other modules
 
-A rule with `withPeer: 'stirrer'` is armed only while a module that `provides` `'stirrer'` is on the
-page; it reads those modules through `ctx.peers` (read-only: their latest values, history, whether an
+A rule with `withPeer: 'stirrer'` is engaged only while a unit that `provides` `'stirrer'` is **actually there**:
+on the page, connected and answering (D77). A card whose unit is unplugged does not count, nor does a simulated
+unit for a real one. A partner lost *while the rule is watching* (any state but `idle`) stays in `ctx.peers` with
+`live: false` until the rule is idle, so losing the stirrer mid-dose trips the rule instead of switching it off.
+It reads those modules through `ctx.peers` (read-only: their latest values, history, whether an
 `activity` is on, and whether they answer). Rules never command another module — they stop their own.
 
-- A module **added** to the page arms the rules that look for it at the next poll; a module **removed**
-  disarms them. Both are logged ("Safety rule "Overhead stirring" armed (with Stirrer)").
+- A unit **connected** on the page arms the rules that look for it at the next poll; one **removed or
+  disconnected** disarms them. Both are logged ("Safety rule "Overhead stirring" armed (with Stirrer)").
 - The **watched** module's card shows a **Watched by** list: every rule on another unit that depends
   on it, with that rule's state and its `watchNote` ("Stopping stirring for 5 s while the hotplate heats
   turns its heater off"). Give the partner's reading `activity: { name, above, switchKey }` and the rule

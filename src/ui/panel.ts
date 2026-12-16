@@ -91,12 +91,14 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
   const spRowFor = (sp: (typeof d.setpoints)[number]) => {
     const input = h('input', {
       type: 'number', inputmode: 'decimal', min: sp.min, max: sp.max, step: sp.step,
-      'aria-label': `${sp.label} setpoint (${sp.unit})`,
+      'aria-label': sp.unit ? `${sp.label} setpoint (${sp.unit})` : `${sp.label} setpoint`,
     }) as HTMLInputElement;
     spInputs[sp.key] = input;
     // Typed but not applied yet: keep the person's value; otherwise the box follows the setpoint (a program,
     // the unit's keypad or Start over may change it).
     input.addEventListener('input', () => (input.dataset.dirty = '1'));
+    const choices = sp.choices ? h('datalist', { id: `choices-${dev.id}-${sp.key}` }, ...sp.choices.map((c) => h('option', { value: c.value }, c.label))) : false;
+    if (choices) input.setAttribute('list', choices.id);
     const read = h('span', { class: 'sp-read' });
     spReadEls[sp.key] = read;
     const apply = async () => {
@@ -120,9 +122,9 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
     const btn = (spApplyBtns[sp.key] = h('button', { class: 'sp-apply', onclick: apply, hidden: !!sp.local }, 'Set') as HTMLButtonElement);
     return h(
       'div',
-      { class: sp.local ? 'sp-row sp-local' : 'sp-row' },
+      { class: `sp-row${sp.local ? ' sp-local' : ''}${sp.decimals > 3 ? ' sp-wide' : ''}` },
       h('label', {}, sp.label),
-      h('div', { class: 'sp-input' }, input, h('span', { class: 'unit' }, sp.unit), btn),
+      h('div', { class: 'sp-input' }, input, sp.unit ? h('span', { class: 'unit' }, sp.unit) : false, btn, choices),
       read,
     );
   };
@@ -305,7 +307,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
       } else if (sp.local) {
         // Kept by the app and sent with the command that uses it: nothing to read back from the unit.
         // The box shows the value; only "not set" needs saying.
-        readEl.textContent = rb === undefined ? 'Not set yet' : '';
+        readEl.textContent = rb === undefined ? 'Not set yet' : sp.hint ?? '';
         readEl.dataset.state = rb === undefined ? 'unknown' : 'ok';
       } else {
         readEl.textContent = rb === undefined ? 'Device: —' : `Device: ${fmt(rb, sp.decimals)} ${sp.unit} ✓`;
@@ -365,7 +367,7 @@ export function devicePanel(app: App, dev: DeviceInstance, onReconnect: (dev: De
   async function editLimits() {
     menu.open = false;
     await openDialog(`Limits — ${dev.label}`, (close) => {
-      const inputs = d.setpoints.map((sp) => {
+      const inputs = d.setpoints.filter((sp) => !sp.persist).map((sp) => {
         const i = h('input', { type: 'number', min: sp.min, max: sp.max, step: sp.step, value: dev.limits[sp.key] ?? '' }) as HTMLInputElement;
         return { sp, i };
       });
@@ -611,10 +613,10 @@ function rulesBlock(app: App, dev: DeviceInstance, rules: SafetyRule[]): { el: H
       row.toggle.checked = on;
       for (const [k, i] of Object.entries(row.inputs)) if (document.activeElement !== i) i.value = set[k] === undefined ? '' : String(set[k]);
       if (row.watches) {
-        const peers = dev.peers().filter((p) => p !== dev && (p.driver.provides ?? []).includes(row.rule.withPeer!));
+        const peers = dev.partners(row.rule);
         row.watches.textContent = peers.length
           ? peers.map((p) => `${p.label} (${p.driver.displayName})`).join(', ')
-          : `Any module that provides "${row.rule.withPeer}" — none on this page, so this rule is on standby`;
+          : `Any connected ${row.rule.withPeer!.replace(/-/g, ' ')} — none right now, so this rule is not engaged`;
       }
     }
     const on = rules.filter((r) => dev.isRuleOn(r)).length;

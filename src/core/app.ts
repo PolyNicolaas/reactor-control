@@ -31,6 +31,8 @@ export interface SavedDevice {
   interlocks?: Record<string, number>;
   /** Last hot-surface reading, so a reload with the unit unplugged still warns "may be hot". */
   lastHot?: { v: number; t: number };
+  /** How the unit is set up (`persist` setpoints: tubing, flask side), by setpoint key. */
+  kept?: Record<string, number>;
 }
 
 export interface SavedCamera {
@@ -98,6 +100,11 @@ export function savedSafety(s: SavedDevice): Record<string, number> | undefined 
   for (const [k, v] of Object.entries(s.interlocks ?? {})) out[k.replace(/^[^.]+\./, '')] ??= v;
   return Object.keys(out).length ? out : undefined;
 }
+/** Setup values of a saved device. Pages saved before D76 kept the HandyPump's mL per turn as a safety setting. */
+export function savedKept(s: SavedDevice): Record<string, number> | undefined {
+  const old = s.safety?.mlPerRev;
+  return old !== undefined && s.kept?.mlPerRev === undefined ? { ...(s.kept ?? {}), mlPerRev: old } : s.kept;
+}
 const HISTORY_MS = 60 * 60 * 1000;
 /** How often the recording is written to the browser's storage (D73). */
 export const FLUSH_MS = 5000;
@@ -144,7 +151,7 @@ export class App {
   }
 
   /** Create a device instance, connect it and add it to the page. */
-  async addDevice(opts: { model: string; label: string; transport: Transport; id?: string; color?: string; limits?: SavedDevice['limits']; link?: SerialLink; tares?: Record<string, number>; groupLabels?: Record<string, string>; safety?: Record<string, number>; rulesOn?: Record<string, boolean>; lastHot?: { v: number; t: number } }): Promise<DeviceInstance> {
+  async addDevice(opts: { model: string; label: string; transport: Transport; id?: string; color?: string; limits?: SavedDevice['limits']; link?: SerialLink; tares?: Record<string, number>; groupLabels?: Record<string, string>; safety?: Record<string, number>; rulesOn?: Record<string, boolean>; lastHot?: { v: number; t: number }; kept?: Record<string, number> }): Promise<DeviceInstance> {
     const driver = getDriver(opts.model);
     const dev = new DeviceInstance(opts.id ?? this.newId(driver.model), driver, opts.label, opts.color ?? this.nextColor(), opts.transport);
     if (opts.limits) dev.limits = { ...opts.limits };
@@ -155,6 +162,7 @@ export class App {
     // Other modules on this page, for safety rules that watch a partner (SafetyRule.withPeer).
     dev.peers = () => this.devices;
     if (opts.lastHot) dev.lastHot = { ...opts.lastHot };
+    if (opts.kept) dev.kept = opts.kept;
     dev.changed.on(() => this.saveSoon());
     if (opts.groupLabels) dev.groupLabels = { ...opts.groupLabels };
     dev.changed.on(() => this.changed.emit());
@@ -292,7 +300,7 @@ export class App {
    * The hot reading is saved at most once a minute or per 5 °C, so MAY BE HOT survives a reload (§15).
    */
   private saveSoon(): void {
-    const t = JSON.stringify(this.devices.map((d) => [d.tares, d.lastHot ? [Math.round(d.lastHot.v / 5), Math.floor(d.lastHot.t / 60000)] : 0]));
+    const t = JSON.stringify(this.devices.map((d) => [d.tares, d.kept, d.lastHot ? [Math.round(d.lastHot.v / 5), Math.floor(d.lastHot.t / 60000)] : 0]));
     if (t === this.lastTares) return;
     this.lastTares = t;
     clearTimeout(this.saveTimer);
@@ -318,6 +326,7 @@ export class App {
         safety: Object.keys(d.safetySettings).length ? d.safetySettings : undefined,
         rulesOn: Object.keys(d.rulesOn).length ? d.rulesOn : undefined,
         lastHot: d.lastHot,
+        kept: Object.keys(d.kept).length ? d.kept : undefined,
       };
     });
     this.config.devices.push(...this.missing);
@@ -412,7 +421,7 @@ export class App {
       }
       if (transport) {
         this.missing = this.missing.filter((m) => m.id !== s.id);
-        await this.addDevice({ model: s.model, label: s.label, transport, id: s.id, color: s.color, limits: s.limits, link: s.link, tares: s.tares, groupLabels: s.groupLabels, safety: savedSafety(s), rulesOn: s.rulesOn, lastHot: s.lastHot });
+        await this.addDevice({ model: s.model, label: s.label, transport, id: s.id, color: s.color, limits: s.limits, link: s.link, tares: s.tares, groupLabels: s.groupLabels, safety: savedSafety(s), rulesOn: s.rulesOn, lastHot: s.lastHot, kept: savedKept(s) });
       } else {
         missing.push(s);
       }

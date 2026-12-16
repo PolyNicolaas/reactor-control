@@ -45,7 +45,9 @@ export function recordingToProgram(
   const doneSwitch = (c: ChangeRecord) => c.kind === 'switch' && c.value === 0 && c.source === 'unit' && !!driverOf(c.deviceId)?.switches.find((s) => s.key === c.key)?.doneText;
   const all = run.changes.filter((c) => c.source !== 'safety');
   const ends = all.filter(doneSwitch);
-  const changes = all.filter((c) => !doneSwitch(c) && roleOf(c));
+  // How a unit is set up (the tubing fitted) belongs to the unit, not to the program.
+  const isSetup = (c: ChangeRecord) => c.kind === 'setpoint' && !!driverOf(c.deviceId)?.setpoints.find((s) => s.key === c.key)?.persist;
+  const changes = all.filter((c) => !doneSwitch(c) && !isSetup(c) && roleOf(c));
 
   // Values the app only keeps (a dose volume, rates) do nothing until used: carry them to the role's next change.
   const isLocal = (c: ChangeRecord) => c.kind === 'setpoint' && !!driverOf(c.deviceId)?.setpoints.find((s) => s.key === c.key)?.local;

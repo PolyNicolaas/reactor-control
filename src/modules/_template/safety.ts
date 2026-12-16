@@ -20,7 +20,7 @@ const overTemp: SafetyRule = {
   },
 };
 
-/** A rule that watches another module: armed only while a module providing "stirrer" is on the page. */
+/** A rule that watches another module: engaged only while a connected unit provides "stirrer". */
 const heatOnlyWhileStirring: SafetyRule = {
   key: 'stirring',
   label: 'Heat only while stirring',

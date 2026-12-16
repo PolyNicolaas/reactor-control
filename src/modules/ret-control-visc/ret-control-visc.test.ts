@@ -266,6 +266,8 @@ describe('Watched by', () => {
     const st = new DeviceInstance('st', eurostar60, 'Stirrer', '#000', eurostar60.simulate(), 100);
     const page = [hp, st];
     hp.peers = st.peers = () => page;
+    expect(st.watchedBy()).toEqual([]); // not connected: not engaged (D77)
+    hp.connected = st.connected = true;
     const w = st.watchedBy();
     expect(w.map((x) => `${x.dev.label} › ${x.rule.label}`)).toEqual(['Hotplate › Overhead stirring']);
     expect(w[0].note).toBe('Stopping stirring for 5 s while the hotplate heats turns its heater off.');

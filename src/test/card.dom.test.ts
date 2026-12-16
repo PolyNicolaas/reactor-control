@@ -33,7 +33,7 @@ describe('device card', () => {
     card.update();
     const row = () => card.el.querySelector<HTMLElement>('.rule:last-child')!;
     expect(row().dataset.state).toBe('idle');
-    expect(row().textContent).toMatch(/Armed when a module that provides "overhead-stirrer" is on this page/);
+    expect(row().textContent).toMatch(/Not engaged: no overhead stirrer connected/);
     await app.addDevice({ model: 'eurostar60', label: 'Stirrer', transport: drivers.find((d) => d.model === 'eurostar60')!.simulate() });
     await wait(1300); // the hotplate polls once a second
     card.update();

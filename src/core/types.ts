@@ -68,6 +68,17 @@ export interface SetpointSpec {
    * back is not "changed on the unit" by a person, so it is neither logged as a change nor put in a program.
    */
   movesByItself?: boolean;
+  /**
+   * With `local`: how the unit is set up (the tubing fitted), not part of a reaction. Saved with the page, and
+   * left out of programs made from a recording.
+   */
+  persist?: boolean;
+  /** With `local`: the value it starts with. */
+  initial?: number;
+  /** Usual values, offered as suggestions in the box (any value in range is still accepted). */
+  choices?: { value: number; label: string }[];
+  /** With `local`: one line under the box. */
+  hint?: string;
   min: number;
   max: number;
   step: number;
@@ -160,14 +171,17 @@ export interface RuleContext {
   set: Record<string, number>;       // this module's safety settings (defaults + the user's)
   mem: Record<string, unknown>;      // private memory of this rule, kept between polls
   now: number;                       // epoch ms
-  /** Other modules on the page that provide the rule's `withPeer` capability (empty for own rules). */
+  /**
+   * Units present that provide the rule's `withPeer` capability (empty for own rules). One that drops out
+   * while the rule is watching (not `idle`) stays in the list with `live: false` until the rule is idle.
+   */
   peers: PeerView[];
 }
 
 /**
  * A safety rule. It belongs to the module whose switch it turns off, so plugging in a module always
- * brings its rules. A rule may also watch other modules on the page (`withPeer`): it is then armed only
- * while such a module is present, and reads it through ctx.peers.
+ * brings its rules. A rule may also watch other modules (`withPeer`): it is then engaged only while such a
+ * unit is actually there (connected and answering, D77), and reads it through ctx.peers.
  *
  * Principles (see src/modules/README.md): act on readings, not on what the app thinks it switched on;
  * a rule may only add trips; explain itself in `why` and in every status line.
@@ -192,7 +206,7 @@ export interface SafetyRule {
   whileSilent?: boolean;
   /** The function (card section) it belongs to; default: the function of the first switch it stops. */
   group?: string;
-  /** Armed only while a module providing this capability is on the page, e.g. "stirrer". */
+  /** Engaged only while a unit providing this capability is connected and answering, e.g. "stirrer". */
   withPeer?: string;
   /** The partner's activity this rule depends on (e.g. "stirring"); its switch gets a warning. */
   watchesActivity?: string;
@@ -261,7 +275,7 @@ export interface ChangeRecord {
   text: string;
 }
 
-export type DeviceStatus = 'Safety stop' | 'Idle' | 'Heating' | 'At temp' | 'Stirring' | 'Pumping' | 'Paused' | 'No reply' | 'Disconnected' | 'Connecting';
+export type DeviceStatus = 'Safety stop' | 'Idle' | 'Heating' | 'At temp' | 'Stirring' | 'Pumping' | 'Waiting' | 'Paused' | 'No reply' | 'Disconnected' | 'Connecting';
 
 export interface DeviceSnapshot {
   values: Record<string, number | undefined>;      // reading key -> value (net, after tare)
@@ -291,8 +305,9 @@ export interface FunctionGroup {
    * "Dose X mL at Y mL/min" in a program (D74). With `volume`, the unit doses the volume itself and ends the
    * switch by itself (a `doneText` switch); without it, the app runs the switch at `rate` and stops it when the
    * `counter` reading has risen by the volume (a program Hold then switches it off and on again).
+   * `also`: setpoints a program's dose sets too, so that it is one dose (a repeat count left on the card).
    */
-  dose?: { volume?: string; rate: string; switch: string; counter?: string };
+  dose?: { volume?: string; rate: string; switch: string; counter?: string; also?: Record<string, number> };
 }
 
 export interface DeviceDriver {
@@ -338,13 +353,26 @@ export interface DeviceDriver {
   formatSetpoint?(sp: SetpointSpec, value: number, ctx: SetpointContext): string;
   /** Turn a setpoint's read-back reply (parsed) into the card's unit; default: as read. */
   readSetpoint?(sp: SetpointSpec, raw: number, set: Record<string, number>): number;
-  /** Build a switch's command when it depends on settings (default: the spec's on/off strings). */
-  switchCommand?(sw: SwitchSpec, on: boolean, ctx: SetpointContext): string;
+  /**
+   * Build a switch's command when it depends on settings (default: the spec's on/off strings). Several commands
+   * are sent in order; if one fails, or a stop is pressed in between, the rest are not sent.
+   */
+  switchCommand?(sw: SwitchSpec, on: boolean, ctx: SetpointContext): string | string[];
+  /** Called when a switch's command was accepted. May return setpoints that command changed on the unit. */
+  switched?(sw: SwitchSpec, on: boolean, ctx: SetpointContext, now: number): Record<string, number> | void;
+  /** Other local setpoints that follow from setting this one (tubing diameter → mL per turn). */
+  localSet?(key: string, value: number): Record<string, number>;
+  /**
+   * A job the APP times because the unit cannot (the HandyPump's dose: it only knows start, stop and speed).
+   * Returns the next thing to do and when; asked again after every poll, change and step, so it can follow
+   * changes made meanwhile. One command per step: a stop pressed by a person always gets in between.
+   */
+  nextStep?(ctx: SetpointContext, now: number): JobStep | undefined;
   /**
    * Pictures drawn on the card in a function's section (by the UI's view registry, src/ui/views/).
    * The module only names the kind and the function; the view reads the snapshot and settings.
    */
-  views?: { kind: 'rotaryValve'; group: string }[];
+  views?: { kind: 'rotaryValve' | 'peristalticHead'; group: string }[];
   /** One-off buttons on the card (Empty syringe, Zero counters): see ActionSpec. */
   actions?: ActionSpec[];
   /**
@@ -361,6 +389,18 @@ export interface DeviceDriver {
   groups?: FunctionGroup[];
   /** A simulated unit for testing without hardware. */
   simulate(): Transport;
+}
+
+/** One step of a job the app times (DeviceDriver.nextStep). */
+export interface JobStep {
+  /** When to do it, epoch ms (now or earlier = at once). */
+  at: number;
+  /** Sent to the unit; a step without one only changes the app's state. */
+  command?: string;
+  /** After the unit accepted the command. May return setpoints the command changed on the unit. */
+  apply(s: DeviceSnapshot, now: number): Record<string, number> | void;
+  /** Logged, e.g. "Dose 2 of 5 started". */
+  log?: string;
 }
 
 /**
@@ -385,8 +425,8 @@ export interface ActionSpec {
   resumes?: string;
   /** Drawn as the card's main button: 'warn' (Pause) or 'go' (Resume). */
   primary?: 'warn' | 'go';
-  /** What changes in the app (after the command, if any, was accepted). */
-  apply?(s: DeviceSnapshot): void;
+  /** What changes in the app (after the command, if any, was accepted). May return setpoints it changed on the unit. */
+  apply?(s: DeviceSnapshot, ctx: SetpointContext): Record<string, number> | void;
   /** Logged, e.g. "Syringe emptied to waste". */
   logText: string;
   /** Refused while one of these switches is on (a running job). */
