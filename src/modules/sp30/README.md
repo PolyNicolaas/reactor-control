@@ -1,26 +1,29 @@
-# Aiiboom SP30-S6-01 syringe pump — how this module is built
+# SP30-S6-01 syringe pump — how this module is built
 
-A 30 mm syringe pump with a 6-port rotary shear valve (Aiiboom P/N 806010005), on **RS-485 or RS-232** with the
-**OEM** protocol (Cavro-style commands, checksummed frames). **Read it for**: a unit that *moves to positions* instead of running at a speed, setpoints
+A 30 mm syringe pump with a 6-port rotary shear valve (P/N 806010005), on **RS-485 or RS-232** with the
+**OEM** protocol (checksummed frames). **Read it for**: a unit that *moves to positions* instead of running at a speed, setpoints
 in other units than the wire's (mL on the card, plunger increments on the wire), a switch whose command depends
 on settings, and a checksummed bus protocol that can resend a command without it running twice.
-Manual facts: [`docs/manuals/aiiboom-sp30/notes.md`](../../../docs/manuals/aiiboom-sp30/notes.md).
+Manual facts: [`docs/manuals/sp30/notes.md`](../../../docs/manuals/sp30/notes.md).
 
-**Which manual:** the maker's **SP30-Sn Series Manual** (V1.0, 2026.08), sent by Aiiboom on 2026-12-09 with their
-Windows app **FlowPro**, whose pump profile records the maker's own bench tests. "p." in the code is that manual.
-Before it arrived the module ran on the **Keyto 5A33 manual** (same 30 mm design and command set); "Keyto p." is
-still cited where the SP30 manual is silent. Where the two differ, and what D70 changed (speed scale, init order,
-the position query), is a table in `notes.md`.
+**Which manual:** the **SP30-Sn Series Manual** (V1.0, 2026.08), received 2026-12-09. "p." in the code is that manual. The
+SP30's commands are its own, not based on another maker's. The first version of this module was
+written from the manual of an unrelated pump (Keyto 5A33) before the SP30's arrived; "Keyto p." remains only where
+the SP30 manual is silent, and those points are assumptions until checked on the bench. What D70 corrected is a
+table in `notes.md`.
+
+**Other software for this pump:** FlowPro is Elexan's own control software and is still in development. Contact
+[Elexan](https://elexansci.com) for more information.
 
 | File | What it shows |
 | --- | --- |
 | [`module.ts`](module.ts) | Readings from `Q ? ?6 ?2 ?28`; mL ↔ increments; `planTransfer` builds a dose or purge as one looped command; `switchCommand` builds the initialization, the dose and the purge from settings and local setpoints; `derive` ends a job when the pump is idle |
 | [`safety.ts`](safety.ts) | Six rules, including one that holds the plumbing (syringe size, flask and waste ports) |
-| [`constants.ts`](constants.ts) | Stroke (3000 increments), V per stroke in N0 (3000, D71; the maker's 12,000 is for N2), V range: shared by the module and its rules |
+| [`constants.ts`](constants.ts) | Stroke (3000 increments), V per stroke in N0 (3000, D71; the manual's 12,000 is kept for N2), V range: shared by the module and its rules |
 | [`sim.ts`](sim.ts) | A pump that answers real OEM frames: moves at V increments/s in N0 (`speedFactor` fakes a wrong scale, `timeScale` a faster clock), refuses `N` before `Z` and `?0`, loops (`g…G`), pauses (`M`), speed changes inside a job, refuses a move while moving, overload fault |
 | [`../../ui/views/rotaryValve.ts`](../../ui/views/rotaryValve.ts) | The valve picture on the card (`views` in the driver) |
-| [`aiiboom-sp30.test.ts`](aiiboom-sp30.test.ts) | Driver against the simulator; every rule, tripping and not |
-| [`../../core/keyto.ts`](../../core/keyto.ts) | The protocol: frames, checksum, sequence and REPEAT bit, one bus per port |
+| [`sp30.test.ts`](sp30.test.ts) | Driver against the simulator; every rule, tripping and not |
+| [`../../core/syringeOem.ts`](../../core/syringeOem.ts) | The protocol: frames, checksum, sequence and REPEAT bit, one bus per port |
 
 ## Wiring (DA-15 on the pump, manual p. 8)
 
@@ -43,21 +46,22 @@ with liquid connected.
 
 **Bench, 2026-12-09:** with 24 V on pins 1 and 9/10 and RS-485 on 11/12 the pump blinks green and answers `?23` at
 9600 baud in **both** OEM and DT framing with `SP30SXH0.3V1.2.2_STD_6`, status 0x60 (idle, no error). So the
-Keyto pinout and protocol hold for our pump. Its OEM reply starts with a stray `FF` byte; the transport drops
+pinout and framing in the manual hold for our pump. Its OEM reply starts with a stray `FF` byte; the transport drops
 anything before STX.
 
 Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the aux pins are not tried.
 
 ## How the app drives it, and why
 
-- **OEM protocol, not DT** (`core/keyto.ts`). Both work on RS-232/485; DT has no checksum and no parity (p. 13), so
+- **OEM protocol, not DT** (`core/syringeOem.ts`). Both work on RS-232/485; DT has no checksum and no parity (p. 13), so
   a garbled byte could change a number in a move. OEM frames carry an XOR checksum (p. 14) and a sequence number; a
-  command whose reply was lost is sent again with the REPEAT bit and the pump does not run it twice (Keyto p. 20).
-  The SP30 manual shows the sequence byte "fixed 31"; our pump takes the cycling one too (bench). The maker's
-  FlowPro app speaks DT: our pump answered both on the bench without a power cycle.
+  command whose reply was lost is sent again with the REPEAT bit so that the pump does not run it twice. That bit comes from Keyto p. 20, not from the
+  SP30 manual, so it is **an assumption until checked on the bench**.
+  The SP30 manual shows the sequence byte "fixed 31"; our pump takes the cycling one too (bench). Our
+  pump answered both OEM and DT on the bench without a power cycle.
 - **Drive on = initialize** with `Z<force>,0,<waste port>N0R`: valve and plunger homing with the **waste port as
   the output port** (p. 23), then step mode N0 (3000 increments per stroke, p. 22). **Z comes first**: the SP30
-  refuses N before it is initialized (FlowPro bench note). Initializing pushes the plunger to the top, so whatever
+  refuses N before it is initialized (confirmed by Elexan). Initializing pushes the plunger to the top, so whatever
   is in the syringe goes out of that port: the card asks first, and the *Ports and syringe* rule refuses a waste
   port equal to the flask port. Force from the syringe size (p. 23): full for ≥ 1 mL, half for 250–500 µL, a
   third below. The pump then backs the plunger off the top by its dead volume `k` (default 80 increments,
@@ -69,7 +73,7 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 - **Every move carries its rate** (`V<pulses/s>A<pos>R`): initializing resets the pump's speed to its default
   (1400 pulses/s = 35 mL/min on a 5 mL syringe, p. 26). The card refuses a move until a rate is set.
   **In N0, V counts the 3000 position increments per stroke**: V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71). The
-  maker's 12,000 pulses per stroke (p. 22, FlowPro) was measured in N2; used in N0 (D70) it ran our pump about
+  manual's 12,000 pulses per stroke (p. 22), used in N0 (D70), ran our pump about
   4× faster than set. The pump takes V 5–6000 (p. 26), so a syringe runs 0.1 × to 120 × its size per minute.
   **Speed check** on the card = measured plunger speed ÷ the rate V stands for (median of clean polls while it
   moves): ×1.00 means the scale is right; anything else, tell us before dosing.
@@ -127,6 +131,6 @@ Buttons appear only when they can be used (`shownWhen` on an action), so the car
 
 ## Still to check on the bench
 
-See [`notes.md`](../../../docs/manuals/aiiboom-sp30/notes.md): a full stroke takes 3000 ÷ V seconds and Speed check reads ×1.00,
+See [`notes.md`](../../../docs/manuals/sp30/notes.md): a full stroke takes 3000 ÷ V seconds and Speed check reads ×1.00,
 `?` reads 0 after emptying, `Z…N0R` is taken in one string, the REPEAT bit, whether the reply to `TR` carries a
 standing overload, port order on the head, the reply time, and what the status shows while initializing.

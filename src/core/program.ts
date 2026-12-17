@@ -232,6 +232,12 @@ export function parseProgram(text: string): Program {
   return p;
 }
 
+/** The program with its preferred models under today's names (`current`: see currentModel in src/modules). */
+export function renameModels(p: Program, current: (model: string) => string): Program {
+  for (const r of Object.values(p.equipment)) if (r.prefer) r.prefer = r.prefer.map(current);
+  return p;
+}
+
 export function newProgram(name = 'New program'): Program {
   return { format: FORMAT, name, created: new Date().toISOString().slice(0, 10), equipment: {}, steps: [{ name: 'Step 1', goOnWhen: { time: '1 min' } }] };
 }

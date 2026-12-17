@@ -164,7 +164,7 @@ Example made from a recording (two clicks on the page, then edited):
   "name": "Warm up and dose",
   "equipment": {
     "heater":  { "kind": "hotplate", "prefer": ["retControlVisc"] },
-    "reagent": { "kind": "syringe-pump", "prefer": ["aiiboomSp30"] }
+    "reagent": { "kind": "syringe-pump", "prefer": ["sp30"] }
   },
   "steps": [
     { "name": "Heat", "do": { "heater": { "set": 45 } }, "goOnWhen": { "reading": "heater.probe", "atLeast": 44 } },

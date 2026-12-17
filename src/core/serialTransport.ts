@@ -1,6 +1,6 @@
 import { protocolOf } from './protocol';
 import { ModbusTransport } from './modbus';
-import { KeytoTransport } from './keyto';
+import { SyringeOemTransport } from './syringeOem';
 import type { SerialLink, Transport } from './types';
 
 /**
@@ -174,10 +174,10 @@ export class SerialTransport implements Transport {
   }
 }
 
-/** A transport with the framing a saved or probed link needs. Bus units (Modbus, Keyto) share one bus per port. */
+/** A transport with the framing a saved or probed link needs. Bus units (Modbus, syringe OEM) share one bus per port. */
 export function transportFor(port: SerialPort, link: SerialLink, timeoutMs?: number): Transport & { port: SerialPort } {
   if (link.protocol === 'modbus') return new ModbusTransport(port, link.options, link.address ?? 1, timeoutMs);
-  if (link.protocol === 'keyto') return new KeytoTransport(port, link.options, link.address ?? 1, timeoutMs);
+  if (link.protocol === 'syringe-oem') return new SyringeOemTransport(port, link.options, link.address ?? 1, timeoutMs);
   return new SerialTransport(port, link.options, link.lineEnd, timeoutMs, undefined, protocolOf(link).statusReplies);
 }
 
@@ -186,7 +186,7 @@ export const isBusLink = (l?: SerialLink) => !!protocolOf(l).bus && !!l?.protoco
 
 /**
  * Two cards may use the same port only when both are units of the same bus protocol at different
- * addresses (Modbus and Keyto frames, and their serial settings, cannot share one cable).
+ * addresses (Modbus and syringe-pump frames, and their serial settings, cannot share one cable).
  */
 export function portConflict(a: SerialLink | undefined, b: SerialLink | undefined): boolean {
   if (isBusLink(a) && isBusLink(b) && a!.protocol === b!.protocol) return a!.address === b!.address;

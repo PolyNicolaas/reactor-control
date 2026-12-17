@@ -17,7 +17,7 @@ export function openAddDevice(app: App): void {
       ...drivers.map((d) => h('option', { value: d.model }, `${d.displayName} — ${d.kind}`)),
     ) as HTMLSelectElement;
     const label = h('input', { type: 'text', placeholder: 'e.g. Hotplate, Overhead stirrer' }) as HTMLInputElement;
-    // Bus units (Innofluid Modbus pumps, Keyto-type syringe pumps) can share one cable and are told
+    // Bus units (Innofluid Modbus pumps, syringe pumps) can share one cable and are told
     // apart by an address the user enters; the protocol says its range and what to call it.
     const address = h('input', { type: 'number', min: '1', max: '32', step: '1', value: '1' }) as HTMLInputElement;
     const addressText = h('span', {}, '');

@@ -8,11 +8,11 @@ import { NAMUR_SERIAL, type SerialLink } from './types';
  *   "+"/"-" (yes/no, or "cannot run"), case-sensitive commands, "1#" identifies.
  * - Modbus RTU (Innofluid pumps): 9600 8E1, binary frames with a CRC, several units on one RS-485
  *   cable told apart by address. The transport (core/modbus.ts) turns short text commands into frames.
- * - Keyto OEM (Aiiboom SP30 syringe pump): 9600 8N1, STX … ETX frames with an XOR checksum and a
- *   sequence number, address 1–15 from the pump's DIP switch (core/keyto.ts). Replies are "S<status> <data>".
+ * - Syringe-pump OEM (SP30 syringe pump): 9600 8N1, STX … ETX frames with an XOR checksum and a
+ *   sequence number, address 1–15 from the pump's address dial (core/syringeOem.ts). Replies are "S<status> <data>".
  */
 export interface Protocol {
-  id: 'namur' | 'ismatec' | 'modbus' | 'keyto';
+  id: 'namur' | 'ismatec' | 'modbus' | 'syringe-oem';
   /** Command that makes the unit say what it is. */
   identifyCmd: string;
   /** Serial settings tried, in order, when asking an unknown port for its name. */
@@ -35,7 +35,7 @@ export interface Protocol {
   benchCommands: string[];
   benchHint: string;
   /**
-   * Units on a bus told apart by an address the user enters (Modbus pumps, Keyto-type syringe pumps).
+   * Units on a bus told apart by an address the user enters (Modbus pumps, syringe pumps).
    * Such units have no name to ask for and are never auto-detected; several may share one port.
    */
   bus?: {
@@ -129,57 +129,57 @@ MODBUS.bus = {
   noReply: (a) => `On the pump: RS485 selected, 9600 baud, Slave No. ${a}, communication ON, and the main screen showing. Then check A/B wiring (see the module's RS-485 guide).`,
 };
 
-/** Keyto 5A33 manual §3.2.2: OEM frames, 9600 8N1 (no parity, PDF p. 17). */
-const SERIAL_8N1_KEYTO: SerialOptions = { ...NAMUR_SERIAL, dataBits: 8, parity: 'none' };
+/** SP30-Sn manual p. 13–14: OEM frames, 9600 8N1 (no parity). */
+const SERIAL_8N1_SYRINGE: SerialOptions = { ...NAMUR_SERIAL, dataBits: 8, parity: 'none' };
 
-export const KEYTO_LINK = (address: number): SerialLink => ({ options: SERIAL_8N1_KEYTO, lineEnd: '', protocol: 'keyto', address });
+export const SYRINGE_OEM_LINK = (address: number): SerialLink => ({ options: SERIAL_8N1_SYRINGE, lineEnd: '', protocol: 'syringe-oem', address });
 
 /** "S96 3000" → status 96; an error code in the low 4 bits of the status refuses a write. */
-const keytoStatus = (reply: string | null) => {
+const oemStatus = (reply: string | null) => {
   const m = /^S(\d+)/.exec((reply ?? '').trim());
   return m ? Number(m[1]) : undefined;
 };
 
-export const KEYTO: Protocol = {
-  id: 'keyto',
-  // ?23 = firmware version (Table 45, p. 32–33): a query, so it moves nothing, and every pump answers it.
+export const SYRINGE_OEM: Protocol = {
+  id: 'syringe-oem',
+  // ?23 = firmware version (SP30-Sn manual p. 21): a query, so it moves nothing, and every pump answers it.
   identifyCmd: '?23',
-  probes: [], // never auto-detected: the user picks the model and enters the DIP address
+  probes: [], // never auto-detected: the user picks the model and enters the address
   statusReplies: false,
   acked: true, // every command is answered with a status byte
   caseSensitive: true, // Z and z, A and a, V and v are different commands
   expectsReply: () => true,
   replyFits: () => true, // checksum and host address are checked by the transport
   checkAck: (cmd, reply) => {
-    const st = keytoStatus(reply);
+    const st = oemStatus(reply);
     if (st === undefined) throw new Error(`Syringe pump sent no status for "${cmd}"`);
     const e = st & 0x0f;
     // An overload stays in every status until the pump is initialized again, so a reply to Terminate can
     // carry it: any status back means the stop was received.
     if (e && /^T/.test(cmd)) return;
-    if (e) throw new Error(`Syringe pump refused "${cmd}": ${KEYTO_ERRORS[e] ?? 'unknown error'} (error ${e})`);
+    if (e) throw new Error(`Syringe pump refused "${cmd}": ${SYRINGE_OEM_ERRORS[e] ?? 'unknown error'} (error ${e})`);
   },
-  benchCommands: ['?23', 'Q', '?0', '?6', '?2', '?28', '?76'],
-  benchHint: 'Type the pump\'s own command letters, case matters: ZR initializes (pushes the syringe out of the waste port), A1500R moves the plunger, B2R turns the valve to port 2, TR stops. Queries (?0, Q) need no R. Replies read S<status> <data>: S96 = idle, S64 = busy, low 4 bits = error code. The address and framing are added for you.',
+  benchCommands: ['?23', 'Q', '?', '?6', '?2', '?28', '?76'],
+  benchHint: 'Type the pump\'s own command letters, case matters: ZR initializes (pushes the syringe out of the waste port), A1500R moves the plunger, B2R turns the valve to port 2, TR stops. Queries (?, Q) need no R. Replies read S<status> <data>: S96 = idle, S64 = busy, low 4 bits = error code. The address and framing are added for you.',
   bus: {
     min: 1,
     max: 15,
     label: 'Pump address (address switch position 0–E on the pump = address 1–15; our SP30 has a rotary switch)',
-    link: KEYTO_LINK,
-    noReply: (a) => `Check: 24 V on DB15 pin 1 and ground on pins 9/10 (the pump's LED blinks when powered), RS-485 A to pin 11 and B to pin 12 (swap them if nothing answers), address switch at ${(a - 1).toString(16).toUpperCase()} for address ${a}, and 9600 baud. Power the pump off and on if another protocol was used since power-up (it locks to the first protocol it hears, manual p. 43).`,
+    link: SYRINGE_OEM_LINK,
+    noReply: (a) => `Check: 24 V on DB15 pin 1 and ground on pins 9/10 (the pump's LED blinks when powered), RS-485 A to pin 11 and B to pin 12 (swap them if nothing answers), address switch at ${(a - 1).toString(16).toUpperCase()} for address ${a}, and 9600 baud. If it still does not answer, switch the pump off and on and try again.`,
   },
 };
 
-/** Table 6 (PDF p. 18–19), short form for refusals. */
-const KEYTO_ERRORS: Record<number, string> = {
+/** SP30-Sn manual p. 31–32, short form for refusals. */
+const SYRINGE_OEM_ERRORS: Record<number, string> = {
   1: 'initialization error', 2: 'invalid command', 3: 'invalid operand', 4: 'invalid command sequence',
   6: 'non-volatile memory error', 7: 'not initialized (switch Drive on first)', 9: 'plunger overload',
   10: 'valve overload', 11: 'plunger move not allowed (valve not on the syringe)', 12: 'internal error',
   15: 'busy: wait for the current move to finish',
 };
 
-export const PROTOCOLS: Protocol[] = [NAMUR, ISMATEC, MODBUS, KEYTO];
+export const PROTOCOLS: Protocol[] = [NAMUR, ISMATEC, MODBUS, SYRINGE_OEM];
 
 export function protocolOf(link?: SerialLink): Protocol {
-  return link?.protocol === 'ismatec' ? ISMATEC : link?.protocol === 'modbus' ? MODBUS : link?.protocol === 'keyto' ? KEYTO : NAMUR;
+  return link?.protocol === 'ismatec' ? ISMATEC : link?.protocol === 'modbus' ? MODBUS : link?.protocol === 'syringe-oem' ? SYRINGE_OEM : NAMUR;
 }
