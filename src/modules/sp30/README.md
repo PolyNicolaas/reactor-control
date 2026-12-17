@@ -7,17 +7,19 @@ on settings, and a checksummed bus protocol that can resend a command without it
 Manual facts: [`docs/manuals/sp30/notes.md`](../../../docs/manuals/sp30/notes.md).
 
 **Which manual:** the **SP30-Sn Series Manual** (V1.0, 2026.08), received 2026-12-09. "p." in the code is that manual. The
-SP30's commands are its own, not based on another maker's. **FlowPro** is an app developed in-house by Elexan, the
-supplier; it has no connection to the pump's maker. We cite it for bench-measured speeds. The first version of this module was
+SP30's commands are its own, not based on another maker's. The first version of this module was
 written from the manual of an unrelated pump (Keyto 5A33) before the SP30's arrived; "Keyto p." remains only where
 the SP30 manual is silent, and those points are assumptions until checked on the bench. What D70 corrected is a
 table in `notes.md`.
+
+**Other software for this pump:** FlowPro is Elexan's own control software and is still in development. Contact
+[Elexan](https://elexansci.com) for more information.
 
 | File | What it shows |
 | --- | --- |
 | [`module.ts`](module.ts) | Readings from `Q ? ?6 ?2 ?28`; mL ↔ increments; `planTransfer` builds a dose or purge as one looped command; `switchCommand` builds the initialization, the dose and the purge from settings and local setpoints; `derive` ends a job when the pump is idle |
 | [`safety.ts`](safety.ts) | Six rules, including one that holds the plumbing (syringe size, flask and waste ports) |
-| [`constants.ts`](constants.ts) | Stroke (3000 increments), V per stroke in N0 (3000, D71; 12,000 is for N2), V range: shared by the module and its rules |
+| [`constants.ts`](constants.ts) | Stroke (3000 increments), V per stroke in N0 (3000, D71; the manual's 12,000 is kept for N2), V range: shared by the module and its rules |
 | [`sim.ts`](sim.ts) | A pump that answers real OEM frames: moves at V increments/s in N0 (`speedFactor` fakes a wrong scale, `timeScale` a faster clock), refuses `N` before `Z` and `?0`, loops (`g…G`), pauses (`M`), speed changes inside a job, refuses a move while moving, overload fault |
 | [`../../ui/views/rotaryValve.ts`](../../ui/views/rotaryValve.ts) | The valve picture on the card (`views` in the driver) |
 | [`sp30.test.ts`](sp30.test.ts) | Driver against the simulator; every rule, tripping and not |
@@ -55,8 +57,8 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
   a garbled byte could change a number in a move. OEM frames carry an XOR checksum (p. 14) and a sequence number; a
   command whose reply was lost is sent again with the REPEAT bit so that the pump does not run it twice. That bit comes from Keyto p. 20, not from the
   SP30 manual, so it is **an assumption until checked on the bench**.
-  The SP30 manual shows the sequence byte "fixed 31"; our pump takes the cycling one too (bench). Elexan's
-  FlowPro app speaks DT: our pump answered both on the bench without a power cycle.
+  The SP30 manual shows the sequence byte "fixed 31"; our pump takes the cycling one too (bench). Our
+  pump answered both OEM and DT on the bench without a power cycle.
 - **Drive on = initialize** with `Z<force>,0,<waste port>N0R`: valve and plunger homing with the **waste port as
   the output port** (p. 23), then step mode N0 (3000 increments per stroke, p. 22). **Z comes first**: the SP30
   refuses N before it is initialized (confirmed by Elexan). Initializing pushes the plunger to the top, so whatever
@@ -71,7 +73,7 @@ Power and RS-485 pins confirmed on our pump (bench, 2026-12-09). RS-232 and the 
 - **Every move carries its rate** (`V<pulses/s>A<pos>R`): initializing resets the pump's speed to its default
   (1400 pulses/s = 35 mL/min on a 5 mL syringe, p. 26). The card refuses a move until a rate is set.
   **In N0, V counts the 3000 position increments per stroke**: V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71). The
-  12,000 pulses per stroke of p. 22 and FlowPro was measured in N2; used in N0 (D70) it ran our pump about
+  manual's 12,000 pulses per stroke (p. 22), used in N0 (D70), ran our pump about
   4× faster than set. The pump takes V 5–6000 (p. 26), so a syringe runs 0.1 × to 120 × its size per minute.
   **Speed check** on the card = measured plunger speed ÷ the rate V stands for (median of clean polls while it
   moves): ×1.00 means the scale is right; anything else, tell us before dosing.

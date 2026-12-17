@@ -9,7 +9,7 @@ import { PULSES_PER_STROKE, PULSES_PER_STROKE_N2, STROKE } from './constants';
  * moving the plunger before initializing gives error 7, so does N before Z (Elexan),
  * initializing resets the speed to 1400 pulses/s (p. 26) and empties the syringe through the output port
  * (p. 23). Speed V: in N0 the plunger moves V increments/s (3000 per stroke, bench D71); in N2 V pulses/s
- * with 12000 per stroke (FlowPro), i.e. 2V microsteps/s.
+ * with 12000 per stroke (p. 22), i.e. 2V microsteps/s.
  * "?0" is not a report command here (p. 21): the sim refuses it, so the app must ask with "?".
  *
  * Fault for tests: `jam()` makes the next plunger move stop with a plunger overload (error 9) part way.

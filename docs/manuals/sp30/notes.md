@@ -10,10 +10,7 @@
    Manual", V1.0 DRAFT, 2026.08, English, 33 pages. **Not in this repository** (not
    published). **SHA-256:** `777dd1ed5da2ac383955135e2747b59876171afe83a08f74abfd8a2fc7bf8f84`.
    Cited as **"p."**; its printed page numbers are the PDF pages.
-2. **Elexan's app:** `FlowPro_v0.1.zip`, a Windows control app **developed in-house by Elexan**, the supplier; not
-   associated with the pump's maker (Elexan, 2026-12-16). It records Elexan's bench tests (speed per stroke, Z before N). Cited as **"FlowPro"**. **SHA-256 (zip):**
-   `d9125725bd1b861553d9e30f33f4a119a3eb4c8e109935cb67e97e0d80a85700`. Not in this repository.
-3. **Keyto 5A33 manual (a different, unrelated pump; used before the SP30 manual arrived):** `Keyto-5A33-Syringe-Pump-Operating-Manual.pdf` —
+2. **Keyto 5A33 manual (a different, unrelated pump; used before the SP30 manual arrived):** `Keyto-5A33-Syringe-Pump-Operating-Manual.pdf` —
    Shenzhen Keyto Fluid Technology, "5A33 Series Syringe Pump Operator's Manual", G-5AXX-007 v1.3, 2023-09-21.
    **Source:** <https://en.keyto.com/uploads/file/20250813/129a7608c1aea6220a35a9412bfc9b55.pdf>
    **SHA-256:** `e91c31a658c440e01850a85762d7de1b63364077852c18348d1128bc954377c4`. **The SP30's commands are
@@ -21,11 +18,13 @@
    cited as **"Keyto p."** (PDF pages) only where the SP30 manual says nothing (REPEAT bit, 255-byte strings,
    protocol lock, back pressure, the Q&A).
 
+**Other software for this pump:** FlowPro is Elexan's own control software and is still in development; contact Elexan for more information.
+
 ## Where the SP30 differs from the Keyto manual (and what the app changed, D70)
 
 | Topic | Keyto 5A33 | SP30-Sn | App |
 | --- | --- | --- | --- |
-| Speed unit | V in increments/s, 3000 per stroke | V in pulses/s, **12,000 pulses per stroke** in N0 and N2 (p. 22; FlowPro bench: 1 mL syringe, V800, full stroke in 15 s) | D70 used 12,000. **D71: back to 3000 in N0** — with 12,000 the pump ran about 4× faster than set on the bench, and FlowPro measured 12,000 in N2 only. Speed check on the card shows the measured factor |
+| Speed unit | V in increments/s, 3000 per stroke | V in pulses/s, **12,000 pulses per stroke** in N0 and N2 (p. 22) | D70 used 12,000. **D71: back to 3000 in N0** — with 12,000 the pump ran about 4× faster than set on the bench. Speed check on the card shows the measured factor |
 | Initialization order | `N` any time | the pump refuses `N` before it is initialized (confirmed by Elexan, 2026-12-16) | Drive on sends `Z<f>,0,<waste>N0R` (was `N0Z…`) |
 | Plunger position | `?0` | `?` (absolute) and `?4` (actual) (p. 21); `?0` is not a report command | polled with `?`. Our pump answered `?0` with 96 after emptying, which blocked Purge ("still holds 0.016 mL") |
 | Error 8 | — | valve command failed (p. 32) | a Pump error stop, like the overloads |
@@ -42,12 +41,11 @@ Pages: "p." = SP30-Sn manual, "Keyto p." = Keyto 5A33 PDF page.
 | Topic | Fact | Page |
 | --- | --- | --- |
 | Stroke | 30 mm; 3000 increments (N0), 24000 (N2) | p. 3, 22 |
-| Speed | V 5–6000 pulses/s, default 1400; 12,000 pulses per full stroke per the manual and FlowPro (measured in N2); in N0 our pump moves V increments/s, 3000 per stroke (bench, D71); start speed v 50–1000 (900), cutoff c 50–2700 (900), v < c < V; ramp L0–20 (8) | p. 22, 26; FlowPro |
-| Dead volume `k` | after initializing, the plunger travels down k increments (N0 0–254, default 80; N2 0–2032, 640) so the plunger face is not pressed into the top; takes effect at the next Z | p. 27; FlowPro |
+| Speed | V 5–6000 pulses/s, default 1400; 12,000 pulses per full stroke per the manual; in N0 our pump moves V increments/s, 3000 per stroke (bench, D71); start speed v 50–1000 (900), cutoff c 50–2700 (900), v < c < V; ramp L0–20 (8) | p. 22, 26 |
+| Dead volume `k` | after initializing, the plunger travels down k increments (N0 0–254, default 80; N2 0–2032, 640) | p. 27 |
 | Backlash `K` | after an aspiration the plunger travels back up K increments (N0 0–127, N2 0–1023); query `?12` | p. 27 |
 | Init force | Z0 full (> 1 mL syringes), Z1 half (250, 500 µL), Z2 one third (50, 100 µL), at 600 pulses/s; Z10–40 full force at an S-table speed | p. 23 |
 | Valve | rotary shear valve; Z numbers ports clockwise, Y counterclockwise; `B<n>` = shortest path, `I<n>` clockwise, `O<n>` counterclockwise | p. 6, 23, 28 |
-| Valve time | about 1 s per turn | FlowPro (timing.valve_s) |
 | Multi-pump | RS-485 chain: switch U6 ON on the first pump, OFF on the others; each pump on its own supply | p. 11–12 |
 | Syringes | 50 µL, 100 µL, 250 µL, 500 µL, 1.0, 2.5, 5.0 mL | p. 3, 7 |
 | Run time | 1.2–9600 s per stroke (matches neither 3000 nor 12,000 per stroke at V 5–6000: 0.5–600 s or 2–2400 s; ask Elexan) | p. 3 |
@@ -77,7 +75,7 @@ Pages: "p." = SP30-Sn manual, "Keyto p." = Keyto 5A33 PDF page.
 | Command | Function (manual) | Used by app | Status |
 | --- | --- | --- | --- |
 | `Z<f>,<in>,<out>` | initialize plunger and valve clockwise; f force 0/1/2; out = output port the syringe is emptied to | **Drive on**, first | manual (p. 23) |
-| `N0` | step mode: 3000 increments/stroke; refused before Z (FlowPro) | **Drive on**, after Z: `Z0,0,6N0R` by default | manual (p. 22) |
+| `N0` | step mode: 3000 increments/stroke; refused before Z (Elexan, 2026-12-16) | **Drive on**, after Z: `Z0,0,6N0R` by default | manual (p. 22) |
 | `T` | terminate plunger move, loop, delay; a valve turn finishes first | **Drive off, Stop all, safety stops** (`TR`) | manual (p. 31) |
 | `V<n>` | top speed 5–6000, default 1400; in N0 increments/s (3000 per stroke, D71) | sent before every move, from Fill rate / Dose rate | manual (p. 26) |
 | `A<n>` | plunger to absolute position 0–3000 | **Syringe volume** setpoint, jobs, Empty | manual (p. 24) |

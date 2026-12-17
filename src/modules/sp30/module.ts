@@ -10,8 +10,7 @@ import { Sp30Sim } from './sim';
 // runs by itself (a dose, a purge: the syringe refilled as often as needed) started from one switch.
 //
 // Sources (docs/manuals/sp30/notes.md): the SP30-Sn Series Manual (2026.08 V1.0;
-// "p." = its page numbers, which are also the PDF pages) and bench-measured speeds from FlowPro, an app developed
-// in-house by Elexan, the supplier (not by the pump's maker). The SP30's commands are its own. "Keyto p." = the
+// "p." = its page numbers, which are also the PDF pages) and our own bench tests. The SP30's commands are its own. "Keyto p." = the
 // 5A33 manual of Keyto, an unrelated maker, read only where the SP30 manual says nothing (REPEAT bit, 255-byte limit).
 // Bench 2026-12-09: our pump answers on DB15 pins 11/12 at 9600 8N1 in OEM framing, firmware SP30SXH0.3V1.2.2_STD_6.
 //
@@ -40,8 +39,8 @@ import { Sp30Sim } from './sim';
 //   drawing in and the dose rate when pushing out; Valve port = "B<n>R", shortest path (p. 28). The pump
 //   refuses a move while it moves (error 15): the card shows the refusal.
 // - Speed: V, 5–6000 (p. 26). In N0, the mode the app uses, V counts position increments: 3000 per stroke,
-//   V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71: the manual's 12,000 per stroke, D70, was measured in N2 and ran
-//   our pump about 4× too fast). The Speed check reading compares the plunger's measured speed with the set
+//   V = mL/min ÷ 60 × 3000 ÷ syringe mL (D71: the manual's 12,000 per stroke, D70, ran
+//   our pump about 4× too fast in N0). The Speed check reading compares the plunger's measured speed with the set
 //   rate on every move, so a wrong scale shows on the card.
 // - Polled: Q (status, p. 31), ? (plunger position), ?6 (valve port), ?2 (top speed), ?28 (step mode)
 //   (report commands, p. 21). Flow, Added to flask and Dosed are worked out from the plunger position and port.

@@ -224,18 +224,6 @@
           "retrieved": "2026-12-09"
         },
         {
-          "title": "FlowPro v0.1 (developed in-house by Elexan, not by the pump's maker; bench-measured speeds)",
-          "docNo": "",
-          "edition": "0.1",
-          "language": "EN",
-          "pages": 0,
-          "interfacePages": "",
-          "file": "FlowPro_v0.1.zip",
-          "url": "(from Elexan; not in this repository)",
-          "sha256": "d9125725bd1b861553d9e30f33f4a119a3eb4c8e109935cb67e97e0d80a85700",
-          "retrieved": "2026-12-09"
-        },
-        {
           "title": "5A33 Series Syringe Pump Operator's Manual (Keyto; a different, unrelated pump, read only where the SP30 manual is silent)",
           "docNo": "G-5AXX-007",
           "edition": "1.3 (2023-09-21)",
